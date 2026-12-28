@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.venv/
+__pycache__/
+data/raw/
+data/out/
+*.parquet
+*.pmtiles
+*.zip
+target/
+playwright-report/
+test-results/
+.DS_Store
+*.log
