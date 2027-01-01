@@ -1,0 +1,58 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>tw-geo-lens range bench</title>
+<script type="module">
+const { instance } = await WebAssembly.instantiateStreaming(fetch("/query.wasm"), {});
+const w = instance.exports;
+let loaded = null;
+
+async function range(url, value, count) {
+  const res = await fetch(url, { headers: { range: value }, cache: "no-store" });
+  if (res.status !== 206) throw new Error(`${res.status} ${value}`);
+  const body = new Uint8Array(await res.arrayBuffer());
+  count.requests += 1;
+  count.bytes += body.length;
+  return { body, total: Number(res.headers.get("content-range").split("/")[1]) };
+}
+
+// 交給 wasm 的緩衝區由 wasm 端收回釋放。
+function give(bytes) {
+  const ptr = w.alloc(bytes.length);
+  new Uint8Array(w.memory.buffer, ptr, bytes.length).set(bytes);
+  return ptr;
+}
+
+async function loadFooter(url, count) {
+  const tail = await range(url, "bytes=-8", count);
+  const length = new DataView(tail.body.buffer).getUint32(0, true);
+  const start = tail.total - 8 - length;
+  const footer = await range(url, `bytes=${start}-${start + length - 1}`, count);
+  w.load_footer(give(footer.body), footer.body.length);
+  loaded = url;
+}
+
+// cold：重新抓並解析 footer；否則沿用。footer 換檔時一定重抓。
+window.query = async (url, lon, lat, radius, cold) => {
+  const count = { requests: 0, bytes: 0 };
+  if (!cold && loaded !== url) await loadFooter(url, { requests: 0, bytes: 0 });
+  const started = performance.now();
+  if (cold) await loadFooter(url, count);
+  const footerBytes = count.bytes;
+  const ptr = w.plan(lon, lat, radius);
+  const n = new Float64Array(w.memory.buffer, ptr, 1)[0];
+  const plan = Array.from(new Float64Array(w.memory.buffer, ptr + 8, n * 2));
+  const parts = await Promise.all(Array.from({ length: n }, (_, i) =>
+    range(url, `bytes=${plan[2 * i]}-${plan[2 * i] + plan[2 * i + 1] - 1}`, count)));
+  parts.forEach(({ body }, i) => w.scan(i, give(body), body.length, lon, lat, radius));
+  return {
+    ms: performance.now() - started,
+    bytes: count.bytes,
+    footerBytes,
+    requests: count.requests,
+    groups: n,
+    hits: w.hit_count(),
+    checksum: w.hit_checksum(),
+  };
+};
+window.ready = true;
+</script>
