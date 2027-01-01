@@ -1,0 +1,219 @@
+{
+ "dataset": {
+  "name": "tw-geo-lens",
+  "title": "TW Geo Lens open spatial data",
+  "description": "Taiwan A1/A2 traffic accident points (2018-2025), school points, rail station points and county boundaries, converted from government open data.",
+  "url": "https://github.com/kbs0830/tw-geo-lens",
+  "version": "0.1.0",
+  "datePublished": "2027-01-01",
+  "creator": {
+   "name": "kbs0830",
+   "url": "https://github.com/kbs0830"
+  }
+ },
+ "license": {
+  "id": "OGDL-Taiwan-1.0",
+  "title": "政府資料開放授權條款－第1版",
+  "url": "https://data.gov.tw/license",
+  "statement": [
+   "此開放資料依政府資料開放授權條款 (Open Government Data License) 進行公眾釋出，使用者於遵守本條款各項規定之前提下，得利用之。",
+   "政府資料開放授權條款：https://data.gov.tw/license"
+  ]
+ },
+ "columns": {
+  "date": "calendar date as integer yyyymmdd (Gregorian)",
+  "time": "time of day as integer HHMMSS (leading zeros dropped)",
+  "class": "accident class: 1 = A1, 2 = A2",
+  "dead": "deaths, -1 if unparsable",
+  "injured": "injuries, -1 if unparsable"
+ },
+ "sources": [
+  {
+   "id": "accidents-107",
+   "root": "accidents",
+   "path": "y107/a107.zip",
+   "title": "107年傷亡道路交通事故資料",
+   "publisher": "內政部警政署",
+   "url": "https://data.gov.tw/dataset/158862",
+   "retrieved": null,
+   "sha256": "14ec5b688ded295fddd6b9da9ca1aab25493017b9f19ec856c69b125629915de",
+   "attribution": [
+    "內政部警政署 107年 傷亡道路交通事故資料"
+   ]
+  },
+  {
+   "id": "accidents-108",
+   "root": "accidents",
+   "path": "y108/a108.zip",
+   "title": "108年傷亡道路交通事故資料",
+   "publisher": "內政部警政署",
+   "url": "https://data.gov.tw/dataset/158863",
+   "retrieved": null,
+   "sha256": "13f9f22c940595018a6f2808b0b04a1b69fdfe69d90d146ac1bf9075875b7a69",
+   "attribution": [
+    "內政部警政署 108年 傷亡道路交通事故資料"
+   ]
+  },
+  {
+   "id": "accidents-109",
+   "root": "accidents",
+   "path": "y109/a109.zip",
+   "title": "109年傷亡道路交通事故資料",
+   "publisher": "內政部警政署",
+   "url": "https://data.gov.tw/dataset/158864",
+   "retrieved": null,
+   "sha256": "251f645e388ff5c0245ee8940d70d5030fa51779dc158b0a048cb6b1a0943e07",
+   "attribution": [
+    "內政部警政署 109年 傷亡道路交通事故資料"
+   ]
+  },
+  {
+   "id": "accidents-110",
+   "root": "accidents",
+   "path": "y110/a110.zip",
+   "title": "110年傷亡道路交通事故資料",
+   "publisher": "內政部警政署",
+   "url": "https://data.gov.tw/dataset/158865",
+   "retrieved": null,
+   "sha256": "8c72c085a41ab928ac8974f05e49a7636544108ec25f2f8a24d4cce151db7afd",
+   "attribution": [
+    "內政部警政署 110年 傷亡道路交通事故資料"
+   ]
+  },
+  {
+   "id": "accidents-111",
+   "root": "accidents",
+   "path": "y111/a111.zip",
+   "title": "111年傷亡道路交通事故資料",
+   "publisher": "內政部警政署",
+   "url": "https://data.gov.tw/dataset/161199",
+   "retrieved": null,
+   "sha256": "9c780323b93e535df3a82bc8a519e6b5eb58a3e6125ee9c7c079a4fe6661bcfd",
+   "attribution": [
+    "內政部警政署 111年 傷亡道路交通事故資料"
+   ]
+  },
+  {
+   "id": "accidents-112",
+   "root": "accidents",
+   "path": "y112/a112.zip",
+   "title": "112年傷亡道路交通事故資料",
+   "publisher": "內政部警政署",
+   "url": "https://data.gov.tw/dataset/167905",
+   "retrieved": null,
+   "sha256": "6f08e0b39dd4884278d3b007140960270e012ccc551a4483539ffbdefcb33a79",
+   "attribution": [
+    "內政部警政署 112年 傷亡道路交通事故資料"
+   ]
+  },
+  {
+   "id": "accidents-113",
+   "root": "accidents",
+   "path": "y113/a113.zip",
+   "title": "113年傷亡道路交通事故資料",
+   "publisher": "內政部警政署",
+   "url": "https://data.gov.tw/dataset/172969",
+   "retrieved": null,
+   "sha256": "f5a8802333ebbd5ba6573e3d7d14e3d8fb1e57be238272140e39d07c66a89e63",
+   "attribution": [
+    "內政部警政署 113年 傷亡道路交通事故資料"
+   ]
+  },
+  {
+   "id": "accidents-114",
+   "root": "accidents",
+   "path": "y114/a114.zip",
+   "title": "114年傷亡道路交通事故資料",
+   "publisher": "內政部警政署",
+   "url": "https://data.gov.tw/dataset/177136",
+   "retrieved": null,
+   "sha256": "2a8e32266708fba9bd9764cefc07717ded978f65bae834c3b6795a992d04fbc7",
+   "attribution": [
+    "內政部警政署 114年 傷亡道路交通事故資料"
+   ]
+  },
+  {
+   "id": "schools",
+   "root": "raw",
+   "path": "schools-121/schools_121_1151110.zip",
+   "title": "各級學校範圍圖_121分帶",
+   "publisher": "內政部國土測繪中心",
+   "url": "https://data.gov.tw/dataset/174606",
+   "retrieved": "2027-01-01",
+   "sha256": "c266db8bc5cab8547c30b0cd6924371ff8db96af4228b7780eb4fdc9b3981eb7",
+   "attribution": [
+    "內政部國土測繪中心 115年 各級學校範圍圖_121分帶 1151110"
+   ]
+  },
+  {
+   "id": "hsr",
+   "root": "raw",
+   "path": "hsr/hsr_1101208.zip",
+   "title": "高鐵車站",
+   "publisher": "內政部國土測繪中心",
+   "url": "https://data.gov.tw/dataset/73225",
+   "retrieved": "2027-01-01",
+   "sha256": "59ad37724722a9782dbda6b5e103644e0e0ef3e89bc1299efcd0316ce56c19c4",
+   "attribution": [
+    "內政部國土測繪中心 110年 高鐵車站 1101208"
+   ]
+  },
+  {
+   "id": "tra",
+   "root": "raw",
+   "path": "tra/tra.zip",
+   "title": "臺鐵車站",
+   "publisher": "內政部國土測繪中心",
+   "url": "https://data.gov.tw/dataset/73226",
+   "retrieved": "2027-01-01",
+   "sha256": "a41dc62827adea8275dd0ce3718de93a42678134a033784be9dddc5a71429ccf",
+   "attribution": [
+    "內政部國土測繪中心 115年 臺鐵車站 1151110"
+   ]
+  },
+  {
+   "id": "metro",
+   "root": "raw",
+   "path": "metro/metro.zip",
+   "title": "捷運車站",
+   "publisher": "內政部國土測繪中心",
+   "url": "https://data.gov.tw/dataset/73233",
+   "retrieved": "2027-01-01",
+   "sha256": "2c899d452fe145bbe5dc3578c7b497b815c74211b4af0669e1f865b2365b6e68",
+   "attribution": [
+    "內政部國土測繪中心 115年 捷運車站 1151110"
+   ]
+  },
+  {
+   "id": "counties",
+   "root": "raw",
+   "path": "counties/counties_1140318.zip",
+   "title": "直轄市、縣市界線",
+   "publisher": "內政部國土測繪中心",
+   "url": "https://data.gov.tw/dataset/7442",
+   "retrieved": "2027-01-01",
+   "sha256": "9ff4d337e03a711d7e17caaf4d0c46a0fe2c6bd3660b321a2e35123030d8491c",
+   "attribution": [
+    "內政部國土測繪中心 114年 直轄市、縣(市)界線 1140318"
+   ]
+  }
+ ],
+ "not_included": [
+  {
+   "layer": "公車站牌",
+   "reason": "全國版需 TDX API 金鑰，未取得"
+  },
+  {
+   "layer": "119 分帶學校範圍圖（澎湖、金門）",
+   "reason": "尚未下載"
+  },
+  {
+   "layer": "鄉鎮市區界線",
+   "reason": "尚未下載"
+  },
+  {
+   "layer": "村里界線",
+   "reason": "尚未下載"
+  }
+ ]
+}

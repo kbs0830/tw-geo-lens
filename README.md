@@ -10,17 +10,45 @@
 
 ## Status / 目前進度
 
-**Phase 0 only: there is no usable app yet.** 目前只有資料盤點與查詢原型，還沒有網頁工具。
+**There is no usable app yet.** 目前有資料盤點、查詢原型與資料管線，還沒有網頁工具。
 
 - Merged eight years (2018–2025) of Taiwan police crash records into 2,958,502 points; sources, licenses and checksums are in [docs/DATA_AUDIT.md](docs/DATA_AUDIT.md).
 - A 500 m query around an elementary school, run in headless Chromium against a **local** server (1,024 rows per group, compact index): median 215 ms on a simulated 20 Mbps / 50 ms link, 88% under the 300 ms target, every query under 500 KB, no missed points. This excludes the one-time 237 KB WebAssembly download. Real networks, CDNs and phones have not been measured.
 - 八年 2,958,502 個事故點；國小周邊 500 公尺的第一次查詢全部低於 500 KB、漏點 0，模擬 20 Mbps 時 88% 在 300 毫秒內（不含一次性的程式下載）。真實網路與手機還沒測。
 
+## Data pipeline / 資料管線
+
+One command turns local source files into static files. It downloads no data; get the sources listed in [pipeline/sources.json](pipeline/sources.json) yourself.
+一支指令把本機的來源檔轉成靜態檔，不會下載資料；來源檔請照 [pipeline/sources.json](pipeline/sources.json) 自行取得。
+
+```sh
+python3 scripts/build.py --raw data/raw --accidents <folder with y107/a107.zip ... y114/a114.zip>
+```
+
+Needs Rust (stable, edition 2024), Python 3.12+ and numpy. Output in `data/out/build/dist/`:
+
+| File | Content |
+|---|---|
+| `accidents-1024.parquet`, `.idx` | accident points, Hilbert-sorted GeoParquet (GZIP, 1,024 rows per group) and compact index |
+| `schools.geojson` | one representative point per polygon of the zone-121 school map |
+| `stations.geojson` | HSR, TRA and metro station records, metro exits flagged |
+| `taiwan-admin.pmtiles` | **county boundaries only**, zoom 4–10, layer `counties` |
+| `provenance.json`, `croissant.json`, `datapackage.json` | sources, SHA-256, record counts, license and attribution |
+
+- **Not included / 未包含**：公車站牌（需 TDX 金鑰）、澎湖與金門的學校（119 分帶圖未下載）、鄉鎮市區與村里界線（未下載）。
+- The build stops if a source file's SHA-256 differs from the manifest, and if any 500 m pruned query differs from a full scan of the cleaned table.
+- Same inputs, same code and same Python/zlib build give byte-identical files. Byte equality across different zlib builds (GeoJSON is unaffected; PMTiles is compressed by Python) has not been checked.
+- `datePublished` in `croissant.json` is a fixed value in the manifest. The download date of the accident ZIPs was not recorded, so it is `null`.
+- Each county ring is simplified on its own, so shared borders may show slivers at low zoom.
+- `croissant.json`, `datapackage.json` and the PMTiles file are checked by this repository's tests only; `mlcroissant`, `frictionless` and `pmtiles verify` have not been run.
+- Hosting templates (not deployed): [docs/DEPLOY.md](docs/DEPLOY.md).
+- Tests: `python3 -m unittest discover -s tests` (synthetic inputs under 50 KB).
+
 ## Planned / 規劃中的功能
 
 - **Cloud-Native Geospatial ($0 Backend)** — Converts heavy Taiwan government open geospatial datasets into **PMTiles** (single-file vector tiles) and **GeoParquet** (spatially sorted with Hilbert/Z-order curves for HTTP Range pruning), hosted purely on static object storage / CDN.
 - **3-Second Citizen Spatial Queries** — Draw a circle or pick any Taiwan elementary/junior high school, transit station, or road corridor to instantly cross-filter multi-year traffic crashes, pedestrian infrastructure, transit stops, and demographic layers right in the browser.
-- **Verifiable Open Data Provenance** — Ships with automated ETL pipelines, SHA-256 checksums, **MLCommons Croissant (`croissant.json`)**, and Frictionless `datapackage.json` so journalists and researchers can reproduce every chart and CSV export.
+- **Reproducible exports** — journalists and researchers can reproduce every chart and CSV export.
 
 ## Roadmap / 開發藍圖
 

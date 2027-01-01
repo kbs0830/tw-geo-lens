@@ -312,6 +312,20 @@ node bench/run.mjs <playwright 套件資料夾> data/out target/wasm32-unknown-u
 python3 bench/report.py data/out [bench-index-20mbps.json]
 ```
 
+## 資料管線實跑（issue #2）
+
+2027-01-01 在桌機以真資料跑 `scripts/build.py`（8 個平行工作），兩次 8 個產物的 SHA-256 全部相同；各次約 28–30 秒
+（事故清理 9–10、GeoParquet＋索引 5、200 次剪枝查詢對照全表掃描 11–12、學校車站與界線各約 1；Rust 已先編好）。
+事故 2,958,502 點與上面一致；200 次 500 m 查詢不符 0，平均每次讀 4.10／2,890 組。
+
+| 產物 | bytes | 筆數 |
+|---|---:|---:|
+| `accidents-1024.parquet` | 112,966,090 | 2,958,502 |
+| `accidents-1024.idx` | 106,479 | — |
+| `schools.geojson` | 723,837 | 4,346（沒有澎湖、金門） |
+| `stations.geojson` | 182,352 | 1,084（含捷運出入口 587） |
+| `taiwan-admin.pmtiles` | 125,528 | 22 縣市，z4–10 |
+
 ## 下載紀錄、雜湊與顯名
 
 抓取日 2027-01-01，放在 `data/raw/`（不進 git）。

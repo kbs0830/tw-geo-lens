@@ -1,0 +1,103 @@
+"""合成來源檔（全部是造出來的，不取自任何真資料）：事故 ZIP 八年、兩個縣市、幾所學校與車站。"""
+
+import csv
+import hashlib
+import io
+import json
+import random
+import struct
+import zipfile
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+YEARS = range(107, 115)
+PER_YEAR = 80
+GEOGRAPHIC = 'GEOGCS["GCS_TWD97",DATUM["D_TWD_1997"]]'
+TM2 = 'PROJCS["TWD97_TM2_121",PARAMETER["False_Easting",250000.0],PARAMETER["Central_Meridian",121.0],PARAMETER["Scale_Factor",0.9999]]'
+
+
+def add(z: zipfile.ZipFile, name: str, data: bytes) -> None:
+    info = zipfile.ZipInfo(name, (2027, 1, 1, 0, 0, 0))
+    info.compress_type = zipfile.ZIP_DEFLATED
+    z.writestr(info, data)
+
+
+def shape_zip(path: Path, prj: str, fields: list[str], records: list[tuple[dict, object]]) -> None:
+    """records：(屬性, 點 (x, y) 或環清單)。"""
+    shp, shx = bytearray(100), bytearray(100)
+    for i, (_, shape) in enumerate(records, 1):
+        if isinstance(shape, tuple):
+            body = struct.pack("<i2d", 1, *shape)
+        else:
+            points = [p for ring in shape for p in ring]
+            starts = [sum(len(r) for r in shape[:k]) for k in range(len(shape))]
+            xs, ys = zip(*points)
+            body = struct.pack("<i4d2i", 5, min(xs), min(ys), max(xs), max(ys), len(shape), len(points))
+            body += struct.pack(f"<{len(starts)}i", *starts) + b"".join(struct.pack("<2d", *p) for p in points)
+        shx += struct.pack(">2I", len(shp) // 2, len(body) // 2)
+        shp += struct.pack(">2I", i, len(body) // 2) + body
+    width = 30
+    header = struct.pack("<4BIHH20x", 3, 127, 1, 1, len(records), 33 + 32 * len(fields), 1 + width * len(fields))
+    dbf = header + b"".join(struct.pack("<11sc4xBB14x", f.encode(), b"C", width, 0) for f in fields) + b"\r"
+    for row, _ in records:
+        dbf += b" " + b"".join(row[f].encode().ljust(width) for f in fields)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(path, "w") as z:
+        for ext, data in (("shp", bytes(shp)), ("shx", bytes(shx)), ("dbf", dbf), ("prj", prj.encode()), ("cpg", b"UTF-8")):
+            add(z, f"layer.{ext}", data)
+
+
+def square(x0, y0, x1, y1, hole=False) -> list[tuple[float, float]]:
+    """SHP 慣例：外環順時針、內環逆時針（y 向上）。"""
+    ring = [(x0, y0), (x0, y1), (x1, y1), (x1, y0), (x0, y0)]
+    return ring[::-1] if hole else ring
+
+
+def make(root: Path) -> dict:
+    """在 root 底下寫 raw/、accidents/、sources.json，回傳來源清單。"""
+    rng = random.Random(20270101)
+    for year in YEARS:
+        text = io.StringIO()
+        w = csv.writer(text, lineterminator="\n")
+        w.writerow(["發生日期", "發生時間", "發生地點", "事故類別名稱", "死亡受傷人數", "經度", "緯度"])
+        for i in range(PER_YEAR):
+            lon, lat = rng.gauss(120.30, 0.01), rng.gauss(22.65, 0.01)
+            row = [f"{year + 1911}0101", f"{i % 24:02}0000", f"合成路{i}", "A2", f"死亡0;受傷{i % 3 + 1}", f"{lon:.6f}", f"{lat:.6f}"]
+            # 一起事故兩位當事者：合併後仍算一起。
+            w.writerows([row, row] if i % 10 == 0 else [row])
+        w.writerow(["資料提供日期：合成"])
+        path = root / "accidents" / f"y{year}" / f"a{year}.zip"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(path, "w") as z:
+            add(z, "synthetic.csv", text.getvalue().encode("utf-8-sig"))
+
+    raw = root / "raw"
+    inner = (120.28, 22.63, 120.32, 22.67)
+    shape_zip(
+        raw / "counties.zip",
+        GEOGRAPHIC,
+        ["COUNTYNAME", "COUNTYCODE"],
+        [
+            ({"COUNTYNAME": "甲縣", "COUNTYCODE": "00001"}, [square(120.15, 22.50, 120.45, 22.80), square(*inner, hole=True)]),
+            ({"COUNTYNAME": "乙市", "COUNTYCODE": "00002"}, [square(*inner)]),
+        ],
+    )
+    e, n = 178_000.0, 2_505_000.0
+    shape_zip(
+        raw / "schools.zip",
+        TM2,
+        ["BLOCKNAME"],
+        [({"BLOCKNAME": f"合成國小{i}"}, [square(e + i * 900, n, e + i * 900 + 100, n + 80)]) for i in range(3)],
+    )
+    for k, kind in enumerate(("hsr", "tra", "metro")):
+        records = [({"MARKNAME1": f"{kind}合成站"}, (e + k * 500, n)), ({"MARKNAME1": f"{kind}合成站出入口1"}, (e + k * 500, n + 50))]
+        shape_zip(raw / f"{kind}.zip", TM2, ["MARKNAME1"], records)
+
+    manifest = json.loads((REPO / "pipeline" / "sources.json").read_text(encoding="utf-8"))
+    for s in manifest["sources"]:
+        if s["root"] == "raw":
+            s["path"] = f"{s['id']}.zip"
+        s["sha256"] = hashlib.sha256((root / s["root"] / s["path"]).read_bytes()).hexdigest()
+        s["title"], s["url"], s["attribution"], s["retrieved"] = f"合成 {s['id']}", "https://example.com/synthetic", [f"合成資料 {s['id']}"], None
+    (root / "sources.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+    return manifest

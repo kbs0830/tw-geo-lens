@@ -1,6 +1,7 @@
 //! events.bin → Hilbert 排序的 GeoParquet 1.1（每組 16,384／4,096／1,024 各一檔）與精簡索引。
 //!
-//! 用法：write_geoparquet <events.bin> <輸出目錄>
+//! 用法：write_geoparquet <events.bin> <輸出目錄> [每組筆數]
+//! 不給每組筆數就寫 16,384／4,096／1,024 三種。
 
 use std::error::Error;
 use std::fs::File;
@@ -13,7 +14,16 @@ use tw_geo_query::{index, writer};
 fn main() -> Result<(), Box<dyn Error>> {
     let mut args = std::env::args_os().skip(1);
     let (Some(input), Some(out)) = (args.next(), args.next()) else {
-        return Err("用法：write_geoparquet <events.bin> <輸出目錄>".into());
+        return Err("用法：write_geoparquet <events.bin> <輸出目錄> [每組筆數]".into());
+    };
+    let groups = match args.next() {
+        Some(n) => vec![
+            n.to_str()
+                .and_then(|n| n.parse().ok())
+                .filter(|n| *n > 0)
+                .ok_or("每組筆數要是正整數")?,
+        ],
+        None => vec![16_384, 4_096, 1_024],
     };
     let mut events = writer::parse(&std::fs::read(input)?);
     if events.is_empty() {
@@ -39,7 +49,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         ),
         bbox
     );
-    for group in [16_384, 4_096, 1_024] {
+    for group in groups {
         let path = Path::new(&out).join(format!("accidents-{group}.parquet"));
         writer::write(File::create(&path)?, &events, group, &geo)?;
         let raw = index::encode(&std::fs::read(&path)?)?;

@@ -18,4 +18,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
       - run: cargo build --release --locked --target wasm32-unknown-unknown -p tw-geo-query --lib
-      - run: python3 -m py_compile scripts/clean_accidents.py scripts/prepare_centers.py bench/report.py
+      - run: python3 -m py_compile scripts/clean_accidents.py scripts/prepare_centers.py scripts/tiles.py scripts/build.py bench/report.py
+      - run: python3 -m venv .venv && .venv/bin/pip install --disable-pip-version-check numpy==2.5.5
+      # 合成來源端對端：跑兩次比雜湊、查 schema、剪枝查詢對照全表掃描
+      - run: .venv/bin/python -m unittest discover -s tests -v
