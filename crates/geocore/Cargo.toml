@@ -1,0 +1,12 @@
+[package]
+name = "tw-geo-core"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "TWD97 TM2 conversion, Hilbert ordering and row-group bbox pruning"
+
+[dependencies]
+
+[lints.rust]
+unsafe_code = "forbid"

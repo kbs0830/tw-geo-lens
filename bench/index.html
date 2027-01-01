@@ -1,0 +1,92 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>tw-geo-lens range bench</title>
+<script type="module">
+const { instance } = await WebAssembly.instantiateStreaming(fetch("/query.wasm"), {});
+let w = instance.exports;
+let loaded = null;
+let size = 0; // 索引記的資料檔大小；0 表示目錄來自 footer
+
+async function range(url, value, count) {
+  const res = await fetch(url, { headers: { range: value }, cache: "no-store" });
+  if (res.status !== 206) throw new Error(`${res.status} ${value}`);
+  const body = new Uint8Array(await res.arrayBuffer());
+  count.requests += 1;
+  count.bytes += body.length;
+  return { body, total: Number(res.headers.get("content-range").split("/")[1]) };
+}
+
+// 交給 wasm 的緩衝區由 wasm 端收回釋放。
+function give(bytes) {
+  const ptr = w.alloc(bytes.length);
+  new Uint8Array(w.memory.buffer, ptr, bytes.length).set(bytes);
+  return ptr;
+}
+
+async function loadFooter(url, count) {
+  const tail = await range(url, "bytes=-8", count);
+  const length = new DataView(tail.body.buffer).getUint32(0, true);
+  const start = tail.total - 8 - length;
+  const footer = await range(url, `bytes=${start}-${start + length - 1}`, count);
+  w.load_footer(give(footer.body), footer.body.length);
+  loaded = url;
+}
+
+// 索引檔是 gzip 過的位元組，自己解壓，量到的位元組就是實際傳輸量。
+async function loadIndex(url, idxUrl, count) {
+  const res = await fetch(idxUrl, { cache: "no-store" });
+  if (!res.ok) return false;
+  const body = new Uint8Array(await res.arrayBuffer());
+  count.requests += 1;
+  count.bytes += body.length;
+  const stream = new Blob([body]).stream().pipeThrough(new DecompressionStream("gzip"));
+  const raw = new Uint8Array(await new Response(stream).arrayBuffer());
+  size = w.load_index(give(raw), raw.length);
+  if (!size) return false;
+  loaded = url;
+  return true;
+}
+
+// 回傳 false 表示目錄和資料檔對不上。
+async function run(url, lon, lat, radius, count) {
+  const ptr = w.plan(lon, lat, radius);
+  const n = new Float64Array(w.memory.buffer, ptr, 1)[0];
+  const plan = Array.from(new Float64Array(w.memory.buffer, ptr + 8, n * 2));
+  const parts = await Promise.all(Array.from({ length: n }, (_, i) =>
+    range(url, `bytes=${plan[2 * i]}-${plan[2 * i] + plan[2 * i + 1] - 1}`, count)));
+  if (size && parts.some((p) => p.total !== size)) return false;
+  return parts.every(({ body }, i) => w.scan(i, give(body), body.length, lon, lat, radius) === 1);
+}
+
+// cold：重新抓目錄；否則沿用。換檔時一定重抓。idxUrl 給了就用索引，不符才退回 footer。
+window.query = async (url, lon, lat, radius, cold, idxUrl) => {
+  const count = { requests: 0, bytes: 0 };
+  const started = performance.now();
+  if (cold || loaded !== url) {
+    size = 0;
+    if (!idxUrl || !(await loadIndex(url, idxUrl, count))) await loadFooter(url, count);
+  }
+  const catalogBytes = count.bytes;
+  const groupsAt = () => new Float64Array(w.memory.buffer, w.plan(lon, lat, radius), 1)[0];
+  let fallback = false;
+  if (!(await run(url, lon, lat, radius, count))) {
+    fallback = true;
+    size = 0;
+    await loadFooter(url, count);
+    if (!(await run(url, lon, lat, radius, count))) throw new Error("footer query failed");
+  }
+  const ms = performance.now() - started;
+  const result = { hits: w.hit_count(), checksum: w.hit_checksum() };
+  return { ms, bytes: count.bytes, catalogBytes, requests: count.requests, groups: groupsAt(), fallback, ...result };
+};
+
+// 含 wasm 下載、編譯的第一次造訪。
+window.visit = async (url, lon, lat, radius, idxUrl) => {
+  const started = performance.now();
+  w = (await WebAssembly.instantiateStreaming(fetch("/query.wasm", { cache: "no-store" }), {})).instance.exports;
+  loaded = null;
+  const r = await window.query(url, lon, lat, radius, true, idxUrl);
+  return { ...r, ms: performance.now() - started };
+};
+window.ready = true;
+</script>
