@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """對照暴力搜尋（直接讀 events.bin）並彙整 bench.json。
 
-用法：python3 bench/report.py <data/out> [bench 結果檔名，預設 bench.json]
+用法：python3 bench/report.py <data/out> [bench 結果檔名，預設 bench-index.json]
 """
 
 import json
@@ -20,7 +20,7 @@ def main() -> None:
     events = np.fromfile(out / "events.bin", EVENT)
     events = events[np.argsort(events["lat"])]
     centers = json.loads((out / "centers.json").read_text(encoding="utf-8"))
-    bench = json.loads((out / (sys.argv[2] if len(sys.argv) > 2 else "bench.json")).read_text(encoding="utf-8"))
+    bench = json.loads((out / (sys.argv[2] if len(sys.argv) > 2 else "bench-index.json")).read_text(encoding="utf-8"))
     cache: dict = {}
 
     def brute(lon: float, lat: float, radius: float = 500.0):
@@ -39,7 +39,7 @@ def main() -> None:
 
     checked = mismatched = 0
     print("meta", json.dumps(bench["meta"]))
-    print("delay size source cache n | KB中位 P95 最大 | %檔案中位 P95 最大 | 請求中位 P95 | ms中位 P95 最大 | 組數中位 | 過<5% 過<500KB 過<300ms 全過 | footerKB")
+    print("delay size source mode n | KB中位 P95 最大 | %檔案中位 最大 | 請求中位 | ms中位 P95 最大 | <5% <500KB <300ms | 目錄KB 退回次數")
     for run in bench["runs"]:
         results = run["results"]
         for (lon, lat), r in zip(centers[run["source"]], results):
@@ -47,18 +47,17 @@ def main() -> None:
             checked += 1
             mismatched += count != r["hits"] or total != r["checksum"]
         size = bench["meta"]["fileBytes"][str(run["size"])]
-        b = np.array([r["bytes"] for r in results], float)
+        # visit 的位元組另加 wasm（瀏覽器解壓後看不到傳輸量，用伺服器送出的 gzip 大小）。
+        extra = bench["meta"]["wasmGzipBytes"] if run["mode"] == "visit" else 0
+        b = np.array([r["bytes"] + extra for r in results], float)
         t = np.array([r["ms"] for r in results])
-        q = np.array([r["requests"] for r in results])
-        g = np.array([r["groups"] for r in results])
         pct = 100 * b / size
-        gates = [pct < 5, b < 500_000, t < 300]
         stat = lambda a: f"{np.median(a):.1f} {np.percentile(a, 95):.1f} {a.max():.1f}"
         print(
-            run["delay"], run["size"], run["source"], "first" if run["cold"] else "cached", len(results), "|",
-            stat(b / 1000), "|", stat(pct), "|", f"{np.median(q):.0f} {np.percentile(q, 95):.0f}", "|", stat(t), "|", f"{np.median(g):.0f}", "|",
-            " ".join(f"{100 * x.mean():.1f}%" for x in [*gates, gates[0] & gates[1] & gates[2]]), "|",
-            f"{results[0]['footerBytes'] / 1000:.0f}",
+            run["delay"], run["size"], run["source"], run["mode"], len(results), "|",
+            stat(b / 1000), "|", f"{np.median(pct):.2f} {pct.max():.2f}", "|", f"{np.median([r['requests'] for r in results]):.0f}", "|", stat(t), "|",
+            " ".join(f"{100 * x.mean():.1f}%" for x in [pct < 5, b < 500_000, t < 300]), "|",
+            f"{results[0]['catalogBytes'] / 1000:.1f}", sum(r["fallback"] for r in results),
         )
     hits = np.array([brute(*c)[0] for c in centers["school"]])
     print("school hits median/P95/max", np.median(hits), np.percentile(hits, 95), hits.max())

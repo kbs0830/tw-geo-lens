@@ -1,4 +1,4 @@
-//! 只靠 footer 與指定位元組範圍查詢 GeoParquet 點資料。呼叫端負責抓資料。
+//! 只靠 footer（或精簡索引檔）與指定位元組範圍查詢 GeoParquet 點資料。呼叫端負責抓資料。
 //!
 //! 欄位順序固定（見 `SCHEMA`）：查詢只需要前 7 個葉欄位，它們在每個
 //! row group 裡是連續的一段。
@@ -7,20 +7,26 @@ use std::io::Read;
 use std::sync::Arc;
 
 use bytes::{Buf, Bytes};
-use parquet::basic::Type;
+use flate2::Crc;
+use parquet::basic::{Compression, GzipLevel, Type};
 use parquet::column::reader::{ColumnReaderImpl, get_typed_column_reader};
 use parquet::data_type::{DataType, DoubleType, Int32Type};
 use parquet::errors::{ParquetError, Result};
 use parquet::file::metadata::page_index::RowGroupPageIndex;
-use parquet::file::metadata::{ParquetMetaData, ParquetMetaDataReader};
+use parquet::file::metadata::{ColumnChunkMetaData, ParquetMetaDataReader, RowGroupMetaData};
 use parquet::file::properties::ReaderProperties;
 use parquet::file::reader::{ChunkReader, Length, RowGroupReader};
 use parquet::file::serialized_reader::SerializedRowGroupReader;
 use parquet::file::statistics::Statistics;
+use parquet::schema::parser::parse_message_type;
+use parquet::schema::types::SchemaDescriptor;
 use tw_geo_core::geo::{LonLatBox, distance_m};
 
+pub mod index;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod writer;
 
 pub const SCHEMA: &str = "message events {
   required int32 date;
@@ -92,48 +98,80 @@ pub struct Hits {
     pub checksum: f64,
 }
 
-pub struct Footer(ParquetMetaData);
+/// 一個 row group 裡查詢用得到的東西。
+struct Group {
+    bbox: Option<LonLatBox>,
+    meta: RowGroupMetaData,
+    /// 查詢要讀的那段（前 `NEEDED` 個葉欄位）。
+    start: u64,
+    len: u64,
+    /// 那段內容應有的 CRC32；只有索引檔帶，footer 沒有。
+    crc: Option<u32>,
+}
 
-impl Footer {
+/// row group 目錄，來源是 Parquet footer 或精簡索引檔（見 [`index`]）。
+pub struct Catalog {
+    groups: Vec<Group>,
+}
+
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc = Crc::new();
+    crc.update(data);
+    crc.sum()
+}
+
+fn group_box(g: &RowGroupMetaData) -> Option<LonLatBox> {
+    let minmax = |c: usize| match g.column(c).statistics()? {
+        Statistics::Double(s) => Some((*s.min_opt()?, *s.max_opt()?)),
+        _ => None,
+    };
+    let (x, y) = (minmax(XMIN)?, minmax(YMIN)?);
+    Some(LonLatBox {
+        min_lon: x.0,
+        max_lon: x.1,
+        min_lat: y.0,
+        max_lat: y.1,
+    })
+}
+
+impl Catalog {
     /// `thrift` 是 footer 本體（不含結尾的長度與 `PAR1`）。
-    pub fn parse(thrift: &[u8]) -> Result<Self> {
-        Ok(Self(ParquetMetaDataReader::decode_metadata(thrift)?))
+    pub fn from_footer(thrift: &[u8]) -> Result<Self> {
+        let meta = ParquetMetaDataReader::decode_metadata(thrift)?;
+        let groups = meta
+            .row_groups()
+            .iter()
+            .map(|g| {
+                let ranges = g.columns()[..NEEDED].iter().map(|c| c.byte_range());
+                let start = ranges.clone().map(|r| r.0).min().unwrap_or(0);
+                let end = ranges.map(|r| r.0 + r.1).max().unwrap_or(0);
+                Group {
+                    bbox: group_box(g),
+                    meta: g.clone(),
+                    start,
+                    len: end - start,
+                    crc: None,
+                }
+            })
+            .collect();
+        Ok(Self { groups })
     }
 
     pub fn row_groups(&self) -> usize {
-        self.0.num_row_groups()
-    }
-
-    fn group_box(&self, i: usize) -> Option<LonLatBox> {
-        let g = self.0.row_group(i);
-        let minmax = |c: usize| match g.column(c).statistics()? {
-            Statistics::Double(s) => Some((*s.min_opt()?, *s.max_opt()?)),
-            _ => None,
-        };
-        let (x, y) = (minmax(XMIN)?, minmax(YMIN)?);
-        Some(LonLatBox {
-            min_lon: x.0,
-            max_lon: x.1,
-            min_lat: y.0,
-            max_lat: y.1,
-        })
+        self.groups.len()
     }
 
     /// 需要讀的位元組範圍。沒有統計值的組一律要讀，不能略過。
     pub fn plan(&self, lon: f64, lat: f64, radius_m: f64) -> Vec<Range> {
         let circle = LonLatBox::around(lon, lat, radius_m);
-        (0..self.row_groups())
-            .filter(|&i| self.group_box(i).is_none_or(|b| b.intersects(&circle)))
-            .map(|i| {
-                let cols = &self.0.row_group(i).columns()[..NEEDED];
-                let ranges = cols.iter().map(|c| c.byte_range());
-                let start = ranges.clone().map(|r| r.0).min().unwrap_or(0);
-                let end = ranges.map(|r| r.0 + r.1).max().unwrap_or(0);
-                Range {
-                    row_group: i,
-                    start,
-                    len: end - start,
-                }
+        self.groups
+            .iter()
+            .enumerate()
+            .filter(|(_, g)| g.bbox.is_none_or(|b| b.intersects(&circle)))
+            .map(|(i, g)| Range {
+                row_group: i,
+                start: g.start,
+                len: g.len,
             })
             .collect()
     }
@@ -146,7 +184,11 @@ impl Footer {
         (lon, lat, radius_m): (f64, f64, f64),
         hits: &mut Hits,
     ) -> Result<()> {
-        let meta = self.0.row_group(range.row_group);
+        let entry = &self.groups[range.row_group];
+        if data.len() as u64 != range.len || entry.crc.is_some_and(|c| c != crc32(&data)) {
+            return Err(ParquetError::General("內容與索引不符".into()));
+        }
+        let meta = &entry.meta;
         let rows = meta.num_rows() as usize;
         let slice = Slice {
             base: range.start,

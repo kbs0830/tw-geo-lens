@@ -14,3 +14,4 @@ tw-geo-core = { path = "../geocore" }
 # GZIP 用純 Rust 的 zlib-rs：zstd 需要 C 編譯器才能編到 wasm，本機沒有。
 parquet = { version = "60.2.0", default-features = false, features = ["flate2-zlib-rs"] }
 bytes = "1"
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }

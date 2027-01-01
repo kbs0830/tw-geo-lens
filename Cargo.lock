@@ -382,6 +382,7 @@ name = "tw-geo-query"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "flate2",
  "parquet",
  "tw-geo-core",
 ]
