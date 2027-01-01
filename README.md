@@ -30,17 +30,18 @@ Needs Rust (stable, edition 2024), Python 3.12+ and numpy. Output in `data/out/b
 | File | Content |
 |---|---|
 | `accidents-1024.parquet`, `.idx` | accident points, Hilbert-sorted GeoParquet (GZIP, 1,024 rows per group) and compact index |
-| `schools.geojson` | one representative point per polygon of the zone-121 school map |
+| `schools.geojson` | one representative point per polygon of the zone-121 and zone-119 school maps |
 | `stations.geojson` | HSR, TRA and metro station records, metro exits flagged |
-| `taiwan-admin.pmtiles` | **county boundaries only**, zoom 4–10, layer `counties` |
+| `taiwan-admin.pmtiles` | boundaries: layer `counties` (zoom 4–12), `towns` (7–12), `villages` (10–12) |
 | `provenance.json`, `croissant.json`, `datapackage.json` | sources, SHA-256, record counts, license and attribution |
 
-- **Not included / 未包含**：公車站牌（需 TDX 金鑰）、澎湖與金門的學校（119 分帶圖未下載）、鄉鎮市區與村里界線（未下載）。
+- **Not included / 未包含**：公車站牌（需 TDX 金鑰）；鄉鎮、村里界壓縮檔內附的三和村補充圖層（只用主圖層）。
 - The build stops if a source file's SHA-256 differs from the manifest, and if any 500 m pruned query differs from a full scan of the cleaned table.
 - Same inputs, same code and same Python/zlib build give byte-identical files. Byte equality across different zlib builds (GeoJSON is unaffected; PMTiles is compressed by Python) has not been checked.
 - `datePublished` in `croissant.json` is a fixed value in the manifest. The download date of the accident ZIPs was not recorded, so it is `null`.
-- Each county ring is simplified on its own, so shared borders may show slivers at low zoom.
+- Each ring is simplified on its own, so shared borders may show slivers at low zoom.
 - `croissant.json`, `datapackage.json` and the PMTiles file are checked by this repository's tests only; `mlcroissant`, `frictionless` and `pmtiles verify` have not been run.
+- **The PMTiles file has not been rendered in MapLibre yet**, and the point files have not been drawn on a map.
 - Hosting templates (not deployed): [docs/DEPLOY.md](docs/DEPLOY.md).
 - Tests: `python3 -m unittest discover -s tests` (synthetic inputs under 50 KB).
 

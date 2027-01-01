@@ -23,13 +23,21 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import numpy as np
 
 import tiles
-from prepare_centers import edges_of, inside, read_layer, representative, require_tm2_121, to_lonlat
+from prepare_centers import edges_of, inside, read_layer, representative, require_tm2, to_lonlat
 
 REPO = Path(__file__).resolve().parent.parent
 HALF = max(1, (os.cpu_count() or 2) // 2)
 PARQUET = "accidents-{}.parquet"
 BOUNDARIES = "taiwan-admin.pmtiles"
 STATIONS = ("hsr", "tra", "metro")
+# 學校範圍圖的兩個分帶：來源 id → 中央經線。
+SCHOOLS = {"schools": 121, "schools-119": 119}
+# 圖層名稱（也是來源 id）、屬性欄、最小縮放層級；都做到 --max-zoom。
+BOUNDARY_LAYERS = (
+    ("counties", ("COUNTYNAME", "COUNTYENG", "COUNTYCODE"), 4),
+    ("towns", ("COUNTYNAME", "TOWNNAME", "TOWNENG", "TOWNCODE"), 7),
+    ("villages", ("COUNTYNAME", "TOWNNAME", "VILLNAME", "VILLCODE"), 10),
+)
 
 
 @contextmanager
@@ -82,46 +90,54 @@ def point_collection(path: Path, features: list[tuple[float, float, dict]]) -> i
     return len(features)
 
 
-def counties_of(source: dict) -> dict:
+def boundary_layer(source: dict) -> dict:
     layer = read_layer(source["file"])
     if not layer["prj"].lstrip().startswith("GEOGCS") or "TWD97" not in layer["prj"]:
-        raise SystemExit("縣市界線不是 TWD97 經緯度")
+        raise SystemExit(f"{source['id']} 界線不是 TWD97 經緯度")
     return layer
 
 
-def boundary_features(layer: dict) -> tuple[list, list[str]]:
-    fields = [f for f in ("COUNTYNAME", "COUNTYENG", "COUNTYCODE") if f in layer["rows"][0]]
-    features = []
+def boundary_features(layer: dict, wanted: tuple[str, ...]) -> tuple[list, list[str], int]:
+    """回傳 (features, 屬性欄, 找不到所屬外環而丟掉的內環數)。"""
+    fields = [f for f in wanted if f in layer["rows"][0]]
+    features, orphans = [], 0
     for row, shape in zip(layer["rows"], layer["shapes"]):
         rings = [(r, tiles.mercator(r)) for r in shape]
-        outers = [(edges_of([r]), m, []) for r, m in rings if tiles.area2(m) > 0]
+        outers = [(edges_of([r]), m, []) for r, m in rings if tiles.area2(m) > 0 and len(r) > 1]
         for r, m in rings:
             if tiles.area2(m) > 0:
                 continue
-            x, y = r[:1, 0], r[:1, 1]
-            owner = next((o for o in outers if inside(x, y, o[0])[0]), None)
-            if owner:
+            # 內環可能和外環相切，多試幾個頂點。
+            probe = r[:: max(1, len(r) // 8)]
+            owner = max(outers, key=lambda o: int(inside(probe[:, 0], probe[:, 1], o[0]).sum()), default=None)
+            if owner and inside(probe[:, 0], probe[:, 1], owner[0]).any():
                 owner[2].append(m)
+            else:
+                orphans += 1
         features.append(({f: row[f] for f in fields}, [(m, holes) for _, m, holes in outers]))
-    return features, fields
+    return features, fields, orphans
 
 
-def schools(source: dict, counties: dict, tool: Path) -> list:
-    layer = read_layer(source["file"])
-    require_tm2_121(layer)
-    points = to_lonlat([representative(s) for s in layer["shapes"]], tool)
-    county = [None] * len(points)
-    for row, shape in zip(counties["rows"], counties["shapes"]):
-        for i in np.nonzero(inside(points[:, 0], points[:, 1], edges_of(shape)))[0]:
-            county[i] = row["COUNTYNAME"]
-    return [(x, y, {"name": row["BLOCKNAME"], "county": c}) for (x, y), row, c in zip(points, layer["rows"], county)]
+def schools(sources: dict, counties: dict, tool: Path) -> tuple[list, dict]:
+    features, counts = [], {}
+    for key, zone in SCHOOLS.items():
+        layer = read_layer(sources[key]["file"])
+        require_tm2(layer, zone)
+        points = to_lonlat([representative(s) for s in layer["shapes"]], tool, zone)
+        county = [None] * len(points)
+        for row, shape in zip(counties["rows"], counties["shapes"]):
+            for i in np.nonzero(inside(points[:, 0], points[:, 1], edges_of(shape)))[0]:
+                county[i] = row["COUNTYNAME"]
+        counts[key] = len(points)
+        features += [(x, y, {"name": row["BLOCKNAME"], "county": c}) for (x, y), row, c in zip(points, layer["rows"], county)]
+    return features, counts
 
 
 def stations(sources: dict, tool: Path) -> tuple[list, dict]:
     features, counts = [], {}
     for kind in STATIONS:
         layer = read_layer(sources[kind]["file"])
-        require_tm2_121(layer)
+        require_tm2(layer)
         counts[kind] = len(layer["rows"])
         for (x, y), row in zip(to_lonlat(layer["shapes"], tool), layer["rows"]):
             name = row.get("MARKNAME1", "")
@@ -215,12 +231,13 @@ def main() -> None:
     ap.add_argument("--out", type=Path, default=REPO / "data" / "out" / "build")
     ap.add_argument("--sources", type=Path, default=REPO / "pipeline" / "sources.json")
     ap.add_argument("--group-size", type=int, default=1024, help="每個 row group 筆數")
-    ap.add_argument("--min-zoom", type=int, default=4)
-    ap.add_argument("--max-zoom", type=int, default=10)
+    ap.add_argument("--max-zoom", type=int, default=12, help="界線 PMTiles 的最大縮放層級（10 以上）")
     ap.add_argument("--queries", type=int, default=200, help="剪枝查詢對照全表掃描的次數")
-    ap.add_argument("--jobs", type=int, default=min(8, HALF), help="平行數，上限為邏輯核心的一半")
+    ap.add_argument("--jobs", type=int, default=min(6, HALF), help="平行數，上限為邏輯核心的一半")
     ap.add_argument("--bin-dir", type=Path, help="已編好的 Rust 執行檔資料夾；不給就用 cargo 編")
     args = ap.parse_args()
+    if args.max_zoom < BOUNDARY_LAYERS[-1][2]:
+        ap.error(f"--max-zoom 不能小於 {BOUNDARY_LAYERS[-1][2]}")
     jobs = max(1, min(args.jobs, HALF))
     raw, accidents, out = (p.resolve() for p in (args.raw, args.accidents, args.out))
     if out.is_relative_to(raw) or out.is_relative_to(accidents):
@@ -254,16 +271,22 @@ def main() -> None:
         run(tool("verify_query"), dist / parquet, dist / index, work / "events.bin", args.group_size, args.queries)
 
     with step("學校與車站"):
-        counties = counties_of(sources["counties"])
+        counties = boundary_layer(sources["counties"])
         tm2 = tool("tm2_inverse")
-        records["schools.geojson"] = point_collection(dist / "schools.geojson", schools(sources["schools"], counties, tm2))
+        school_points, per_zone = schools(sources, counties, tm2)
+        records["schools.geojson"] = point_collection(dist / "schools.geojson", school_points)
         points, per_station = stations(sources, tm2)
         records["stations.geojson"] = point_collection(dist / "stations.geojson", points)
     with step("行政界線 PMTiles"):
-        features, fields = boundary_features(counties)
-        credit = "; ".join(sources["counties"]["attribution"])
-        zooms = range(args.min_zoom, args.max_zoom + 1)
-        records[BOUNDARIES] = tiles.write_pmtiles(dist / BOUNDARIES, "counties", features, fields, credit, zooms, jobs)
+        layers, boundaries = [], {}
+        for name, wanted, min_zoom in BOUNDARY_LAYERS:
+            layer = counties if name == "counties" else boundary_layer(sources[name])
+            features, fields, orphans = boundary_features(layer, wanted)
+            layers.append((name, features, fields, range(min_zoom, args.max_zoom + 1)))
+            boundaries[name] = {"features": len(features), "min_zoom": min_zoom, "max_zoom": args.max_zoom, "holes_without_outer": orphans}
+            print(f"{name}\t{boundaries[name]}")
+        credit = "; ".join(line for name in boundaries for line in sources[name]["attribution"])
+        records[BOUNDARIES] = tiles.write_pmtiles(dist / BOUNDARIES, layers, credit, jobs)
 
     with step("中繼資料"):
         outputs = [
@@ -277,13 +300,15 @@ def main() -> None:
             )
         ]
         counts: collections.Counter = collections.Counter(per_station)
+        counts.update(per_zone)
         counts.update({f"accidents-{y['year'] - 1911}": y["kept"] for y in clean["years"]})
-        counts.update(schools=records["schools.geojson"], counties=len(counties["rows"]))
+        counts.update({name: b["features"] for name, b in boundaries.items()})
         keys = ("id", "title", "publisher", "url", "retrieved", "sha256", "bytes", "attribution")
         provenance = {
             "license": manifest["license"],
             "attribution": [line for s in sources.values() for line in s["attribution"]] + manifest["license"]["statement"],
-            "parameters": {"row_group_size": args.group_size, "min_zoom": args.min_zoom, "max_zoom": args.max_zoom, "simplify_tile_units": tiles.TOLERANCE},
+            "parameters": {"row_group_size": args.group_size, "simplify_tile_units": tiles.TOLERANCE},
+            "boundary_layers": boundaries,
             "sources": [{**{k: s[k] for k in keys}, "records": counts[s["id"]]} for s in sources.values()],
             "accident_cleaning": clean,
             "outputs": [{**o, "records_unit": "tiles" if o["file"] == BOUNDARIES else "records"} for o in outputs],

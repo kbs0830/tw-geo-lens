@@ -71,6 +71,26 @@ def rings(geometry: bytes) -> list[np.ndarray]:
     return [np.array(r) for r in out]
 
 
+def read_directory(data: bytes) -> list[tuple[int, int, int, int]]:
+    """回傳 (tile_id, offset, length, run_length)。"""
+    raw = gzip.decompress(data)
+    count, at = varint(raw, 0)
+    columns = []
+    for _ in range(4):
+        column = []
+        for _ in range(count):
+            n, at = varint(raw, at)
+            column.append(n)
+        columns.append(column)
+    out, tid, offset, length = [], 0, 0, 0
+    for delta, run, size, packed in zip(*columns):
+        tid += delta
+        offset = packed - 1 if packed else offset + length
+        length = size
+        out.append((tid, offset, size, run))
+    return out
+
+
 def read_pmtiles(path: Path) -> tuple[dict, dict, dict[int, bytes]]:
     data = path.read_bytes()
     assert data[:8] == b"PMTiles\x03"
@@ -79,24 +99,29 @@ def read_pmtiles(path: Path) -> tuple[dict, dict, dict[int, bytes]]:
              "contents", "clustered", "internal", "tile_compression", "tile_type", "min_zoom", "max_zoom")  # fmt: skip
     head = dict(zip(names, v))
     meta = json.loads(gzip.decompress(data[head["meta_at"] : head["meta_at"] + head["meta_len"]]))
-    directory = gzip.decompress(data[head["root_at"] : head["root_at"] + head["root_len"]])
-    count, at = varint(directory, 0)
-    columns = []
-    for _ in range(4):
-        column = []
-        for _ in range(count):
-            n, at = varint(directory, at)
-            column.append(n)
-        columns.append(column)
-    found, tid, offset, length = {}, 0, 0, 0
-    for delta, run, size, packed in zip(*columns):
-        tid += delta
-        offset = packed - 1 if packed else offset + length
-        length = size
-        blob = data[head["data_at"] + offset :][:size]
-        for k in range(run):
-            found[tid + k] = gzip.decompress(blob)
+    found: dict[int, bytes] = {}
+
+    def walk(entries):
+        for tid, offset, size, run in entries:
+            if run == 0:
+                walk(read_directory(data[head["leaf_at"] + offset :][:size]))
+                continue
+            blob = gzip.decompress(data[head["data_at"] + offset :][:size])
+            for k in range(run):
+                found[tid + k] = blob
+
+    walk(read_directory(data[head["root_at"] : head["root_at"] + head["root_len"]]))
     return head, meta, found
+
+
+def layers_of(tile: bytes) -> dict[str, list]:
+    """圖層名稱 → 圖層欄位。"""
+    out = {}
+    for number, body in message(tile):
+        assert number == 3
+        fields = message(body)
+        out[next(v for n, v in fields if n == 1).decode()] = fields
+    return out
 
 
 class Pipeline(unittest.TestCase):
@@ -168,31 +193,36 @@ class Pipeline(unittest.TestCase):
 
     def test_points(self):
         schools = self.load("schools.geojson")["features"]
-        self.assertEqual(len(schools), 3)
+        self.assertEqual(len(schools), 4)
         self.assertEqual(len(self.load("stations.geojson")["features"]), 6)
-        for f in schools:
+        for f in schools[:3]:
             lon, lat = f["geometry"]["coordinates"]
             self.assertTrue(120.15 < lon < 120.45 and 22.5 < lat < 22.8)
             self.assertIn(f["properties"]["county"], {"甲縣", "乙市"})
+        # 119 分帶那一所要落在澎湖一帶，代表用對了中央經線。
+        lon, lat = schools[3]["geometry"]["coordinates"]
+        self.assertTrue(119.4 < lon < 119.8 and 23.3 < lat < 23.8, (lon, lat))
 
     def test_pmtiles(self):
         head, meta, found = read_pmtiles(self.dist / "taiwan-admin.pmtiles")
-        self.assertEqual((head["tile_type"], head["tile_compression"], head["min_zoom"], head["max_zoom"]), (1, 2, 4, 10))
+        self.assertEqual((head["tile_type"], head["tile_compression"], head["min_zoom"], head["max_zoom"]), (1, 2, 4, 12))
         self.assertEqual(head["addressed"], len(found))
         self.assertEqual(head["data_at"] + head["data_len"], (self.dist / "taiwan-admin.pmtiles").stat().st_size)
-        self.assertEqual(meta["vector_layers"][0]["id"], "counties")
-        # 每個層級在乙市中心那格：甲縣是外環＋挖洞，乙市是外環。
-        for z in range(4, 11):
+        self.assertEqual([v["id"] for v in meta["vector_layers"]], ["counties", "towns", "villages"])
+        for z in range(4, 13):
             center = tiles.mercator(np.array([[120.30, 22.65]]))[0] * (1 << z)
-            layer = message(message(found[tiles.tile_id(z, int(center[0]), int(center[1]))])[0][1])
-            self.assertIn((15, 2), layer)
-            signs = []
-            for number, value in layer:
-                if number == 2:
-                    feature = dict(message(value))
-                    signs.append([tiles.area2(r) > 0 for r in rings(feature[4])])
+            layers = layers_of(found[tiles.tile_id(z, int(center[0]), int(center[1]))])
+            self.assertEqual(list(layers), ["counties", "towns", "villages"][: 1 + (z >= 7) + (z >= 10)], f"z{z}")
+            for layer in layers.values():
+                self.assertIn((15, 2), layer)
+            # 每個層級在乙市中心那格：甲縣是外環＋挖洞，乙市是外環。
+            signs = [[tiles.area2(r) > 0 for r in rings(dict(message(v))[4])] for n, v in layers["counties"] if n == 2]
             if z >= 9:
                 self.assertEqual(signs, [[True, False], [True]], f"z{z}")
+        # 附帶的小圖層不能混進來。
+        self.assertNotIn("補充".encode(), b"".join(found.values()))
+        p = self.load("provenance.json")
+        self.assertEqual({k: v["features"] for k, v in p["boundary_layers"].items()}, {"counties": 2, "towns": 2, "villages": 2})
 
     def test_changed_source_is_rejected(self):
         path = self.root / "raw" / "hsr.zip"
@@ -211,6 +241,44 @@ class Encoding(unittest.TestCase):
         self.assertEqual(tiles.tile_id(0, 0, 0), 0)
         self.assertEqual([tiles.tile_id(1, x, y) for x, y in ((0, 0), (0, 1), (1, 1), (1, 0))], [1, 2, 3, 4])
         self.assertEqual(sorted(tiles.tile_id(3, x, y) for x in range(8) for y in range(8)), list(range(21, 85)))
+
+
+class Islets(unittest.TestCase):
+    def test_tiny_polygon_survives_at_high_zoom(self):
+        # z12 大約 5 個圖磚單位寬，比簡化容許差大不了多少。
+        size = 5 / (4096 << 12) * 360
+        ring = tiles.mercator(np.array(fixture.square(120.0, 23.0, 120.0 + size, 23.0 + size)))
+        self.assertTrue(tiles.cut_layer(12, [({}, [(ring, [])])]))
+
+
+class LeafDirectories(unittest.TestCase):
+    def test_root_over_limit_is_split_into_leaves(self):
+        ring = tiles.mercator(np.array(fixture.square(119.0, 21.0, 123.0, 26.0), dtype=float))
+        layers = [("box", [({"name": "a"}, [(ring, [])])], ["name"], range(4, 12))]
+        with tempfile.TemporaryDirectory() as temp:
+            flat, split = Path(temp) / "flat.pmtiles", Path(temp) / "split.pmtiles"
+            tiles.write_pmtiles(flat, layers, "", 1)
+            tiles.write_pmtiles(split, layers, "", 1, root_limit=40)
+            a, b = read_pmtiles(flat), read_pmtiles(split)
+        self.assertEqual(a[0]["leaf_len"], 0)
+        self.assertGreater(b[0]["leaf_len"], 0)
+        self.assertLessEqual(b[0]["root_len"], 40)
+        self.assertEqual(b[0]["data_at"], b[0]["leaf_at"] + b[0]["leaf_len"])
+        self.assertEqual(a[2], b[2])
+
+    def test_default_limit_with_many_entries(self):
+        # 長度與跳號不規則，壓不小：根目錄一定超過 16 KiB。
+        rng = np.random.default_rng(1)
+        ids = np.cumsum(rng.integers(2, 1000, 60_000)).tolist()
+        sizes = rng.integers(20, 5000, 60_000).tolist()
+        entries, offset = [], 0
+        for tid, size in zip(ids, sizes):
+            entries.append([tid, offset, size, 1])
+            offset += size
+        root, leaves = tiles.split_directory(entries, tiles.ROOT_LIMIT)
+        self.assertLessEqual(len(root), tiles.ROOT_LIMIT)
+        back = [e for _, at, size, run in read_directory(root) for e in read_directory(leaves[at : at + size]) if run == 0]
+        self.assertEqual([list(e) for e in back], entries)
 
 
 if __name__ == "__main__":

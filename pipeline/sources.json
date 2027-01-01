@@ -2,7 +2,7 @@
  "dataset": {
   "name": "tw-geo-lens",
   "title": "TW Geo Lens open spatial data",
-  "description": "Taiwan A1/A2 traffic accident points (2018-2025), school points, rail station points and county boundaries, converted from government open data.",
+  "description": "Taiwan A1/A2 traffic accident points (2018-2025), school points, rail station points and county, township and village boundaries, converted from government open data.",
   "url": "https://github.com/kbs0830/tw-geo-lens",
   "version": "0.1.0",
   "datePublished": "2027-01-01",
@@ -146,6 +146,19 @@
    ]
   },
   {
+   "id": "schools-119",
+   "root": "raw",
+   "path": "schools-119/schools_119_1150127.zip",
+   "title": "各級學校範圍圖_119分帶",
+   "publisher": "內政部國土測繪中心",
+   "url": "https://data.gov.tw/dataset/174605",
+   "retrieved": "2027-01-01",
+   "sha256": "b704adb4a506fd3b25e0f1decdfd5e917092a514b66951bd91db7003acd42526",
+   "attribution": [
+    "內政部國土測繪中心 115年 各級學校範圍圖_119分帶 1150127"
+   ]
+  },
+  {
    "id": "hsr",
    "root": "raw",
    "path": "hsr/hsr_1101208.zip",
@@ -196,6 +209,32 @@
    "attribution": [
     "內政部國土測繪中心 114年 直轄市、縣(市)界線 1140318"
    ]
+  },
+  {
+   "id": "towns",
+   "root": "raw",
+   "path": "towns/towns_1140318.zip",
+   "title": "鄉鎮市區界線",
+   "publisher": "內政部國土測繪中心",
+   "url": "https://data.gov.tw/dataset/7441",
+   "retrieved": "2027-01-01",
+   "sha256": "c5dc6c0f9a8cc1aad6758a0a6fb81b203718b37f42c5aa8e684262ca24a7d9dd",
+   "attribution": [
+    "內政部國土測繪中心 114年 鄉(鎮、市、區)界線 1140318"
+   ]
+  },
+  {
+   "id": "villages",
+   "root": "raw",
+   "path": "villages/villages_twd97.zip",
+   "title": "村里界圖",
+   "publisher": "內政部國土測繪中心",
+   "url": "https://data.gov.tw/dataset/7438",
+   "retrieved": "2027-01-01",
+   "sha256": "7bc55401f57c4e942639b97bfcae4dbfa356de43437c71b30454f773d4ae98cb",
+   "attribution": [
+    "內政部國土測繪中心 115年 村里界圖 1151126"
+   ]
   }
  ],
  "not_included": [
@@ -204,16 +243,8 @@
    "reason": "全國版需 TDX API 金鑰，未取得"
   },
   {
-   "layer": "119 分帶學校範圍圖（澎湖、金門）",
-   "reason": "尚未下載"
-  },
-  {
-   "layer": "鄉鎮市區界線",
-   "reason": "尚未下載"
-  },
-  {
-   "layer": "村里界線",
-   "reason": "尚未下載"
+   "layer": "鄉鎮、村里界壓縮檔內附的三和村補充圖層",
+   "reason": "和主圖層重疊的特殊範圍，只用主圖層"
   }
  ]
 }

@@ -22,7 +22,7 @@ def add(z: zipfile.ZipFile, name: str, data: bytes) -> None:
     z.writestr(info, data)
 
 
-def shape_zip(path: Path, prj: str, fields: list[str], records: list[tuple[dict, object]]) -> None:
+def shape_zip(path: Path, prj: str, fields: list[str], records: list[tuple[dict, object]], stem: str = "layer", append: bool = False) -> None:
     """records：(屬性, 點 (x, y) 或環清單)。"""
     shp, shx = bytearray(100), bytearray(100)
     for i, (_, shape) in enumerate(records, 1):
@@ -42,9 +42,9 @@ def shape_zip(path: Path, prj: str, fields: list[str], records: list[tuple[dict,
     for row, _ in records:
         dbf += b" " + b"".join(row[f].encode().ljust(width) for f in fields)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(path, "w") as z:
+    with zipfile.ZipFile(path, "a" if append else "w") as z:
         for ext, data in (("shp", bytes(shp)), ("shx", bytes(shx)), ("dbf", dbf), ("prj", prj.encode()), ("cpg", b"UTF-8")):
-            add(z, f"layer.{ext}", data)
+            add(z, f"{stem}.{ext}", data)
 
 
 def square(x0, y0, x1, y1, hole=False) -> list[tuple[float, float]]:
@@ -82,6 +82,15 @@ def make(root: Path) -> dict:
             ({"COUNTYNAME": "乙市", "COUNTYCODE": "00002"}, [square(*inner)]),
         ],
     )
+    # 鄉鎮、村里：和縣市同一塊範圍；壓縮檔另附一個小圖層，應該被忽略。
+    for name, code, column in (("towns", "TOWNCODE", "TOWNNAME"), ("villages", "VILLCODE", "VILLNAME")):
+        fields = ["COUNTYNAME", code, column]
+        west = {"COUNTYNAME": "甲縣", code: "1", column: "合成西"}
+        east = {"COUNTYNAME": "甲縣", code: "2", column: "合成東"}
+        shape_zip(raw / f"{name}.zip", GEOGRAPHIC, fields, [(west, [square(120.15, 22.50, 120.30, 22.80)]), (east, [square(120.30, 22.50, 120.45, 22.80)])])
+        extra = [({"COUNTYNAME": "補充", code: "9", column: "補充"}, [square(120.20, 22.55, 120.21, 22.56)])]
+        shape_zip(raw / f"{name}.zip", GEOGRAPHIC, fields, extra, stem="extra", append=True)
+
     e, n = 178_000.0, 2_505_000.0
     shape_zip(
         raw / "schools.zip",
@@ -89,6 +98,9 @@ def make(root: Path) -> dict:
         ["BLOCKNAME"],
         [({"BLOCKNAME": f"合成國小{i}"}, [square(e + i * 900, n, e + i * 900 + 100, n + 80)]) for i in range(3)],
     )
+    # 119 分帶：一所澎湖附近的學校。
+    e9, n9 = 310_000.0, 2_605_000.0
+    shape_zip(raw / "schools-119.zip", TM2.replace("121.0", "119.0"), ["BLOCKNAME"], [({"BLOCKNAME": "合成離島國小"}, [square(e9, n9, e9 + 100, n9 + 80)])])
     for k, kind in enumerate(("hsr", "tra", "metro")):
         records = [({"MARKNAME1": f"{kind}合成站"}, (e + k * 500, n)), ({"MARKNAME1": f"{kind}合成站出入口1"}, (e + k * 500, n + 50))]
         shape_zip(raw / f"{kind}.zip", TM2, ["MARKNAME1"], records)

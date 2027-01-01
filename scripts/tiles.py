@@ -139,14 +139,33 @@ def tile_id(z: int, x: int, y: int) -> int:
     return ((1 << 2 * z) - 1) // 3 + d
 
 
+def reduce(ring: np.ndarray) -> np.ndarray:
+    """簡化後回傳不重複首點的環。小到會被簡化掉的小島改用原形狀，圖磚上還有面積就留著。"""
+    out = simplify(ring, TOLERANCE)
+    return (out if len(out) > 3 else ring)[:-1]
+
+
 def zoom_tiles(task: tuple) -> list[tuple[int, bytes]]:
-    """一個縮放層級的所有圖磚。features：(屬性, [(外環, [內環…])…])，世界座標。"""
-    z, layer, features = task
+    """一個縮放層級的所有圖磚，每格把該層級有的圖層接在一起。
+
+    layers：(名稱, features)；features：(屬性, [(外環, [內環…])…])，世界座標。
+    """
+    z, layers = task
+    found: dict[tuple[int, int], bytes] = {}
+    for name, features in layers:
+        for xy, by_feature in cut_layer(z, features).items():
+            tile = encode_tile(name, [(f, features[f - 1][0], r) for f, r in by_feature.items()])
+            found[xy] = found.get(xy, b"") + tile
+    return [(tile_id(z, x, y), gzip.compress(tile, 9, mtime=0)) for (x, y), tile in found.items()]
+
+
+def cut_layer(z: int, features: list) -> dict[tuple[int, int], dict[int, list[np.ndarray]]]:
+    """(x, y) → {feature 序號: 裁好的環}。"""
     scale = EXTENT << z
     tiles: dict[tuple[int, int], dict[int, list[np.ndarray]]] = {}
     for fid, (_props, polygons) in enumerate(features, 1):
         for outer, holes in polygons:
-            rings = [simplify(r * scale, TOLERANCE)[:-1] for r in (outer, *holes)]
+            rings = [reduce(r * scale) for r in (outer, *holes)]
             if len(rings[0]) < 3:
                 continue
             low = np.floor((rings[0].min(axis=0) - BUFFER) / EXTENT).astype(int)
@@ -160,10 +179,7 @@ def zoom_tiles(task: tuple) -> list[tuple[int, bytes]]:
                     kept = [cut[0] if area2(cut[0]) > 0 else cut[0][::-1]]
                     kept += [h if area2(h) < 0 else h[::-1] for h in cut[1:] if h is not None]
                     tiles.setdefault((tx, ty), {}).setdefault(fid, []).extend(kept)
-    return [
-        (tile_id(z, x, y), gzip.compress(encode_tile(layer, [(f, features[f - 1][0], r) for f, r in found.items()]), 9, mtime=0))
-        for (x, y), found in tiles.items()
-    ]
+    return tiles
 
 
 def directory(entries: list[list[int]]) -> bytes:
@@ -183,9 +199,39 @@ def directory(entries: list[list[int]]) -> bytes:
     return gzip.compress(bytes(out), 9, mtime=0)
 
 
-def write_pmtiles(path, layer: str, features: list, fields: list[str], attribution: str, zooms: range, jobs: int) -> int:
-    """寫出 PMTiles，回傳圖磚數。bounds 取所有外環的外框。"""
-    tasks = [(z, layer, features) for z in zooms]
+# 規格：127 bytes 的檔頭加根目錄要在前 16,384 bytes 內。
+ROOT_LIMIT = 16_384 - 127
+
+
+def split_directory(entries: list[list[int]], limit: int) -> tuple[bytes, bytes]:
+    """回傳 (根目錄, 葉目錄區)。放得進根目錄就不分葉；放不下就把葉目錄加大到根目錄塞得下。"""
+    root = directory(entries)
+    if len(root) <= limit:
+        return root, b""
+    size = 4096
+    while True:
+        leaves = bytearray()
+        pointers = []
+        for i in range(0, len(entries), size):
+            leaf = directory(entries[i : i + size])
+            # run_length 0 表示指向葉目錄，offset 相對於葉目錄區。
+            pointers.append([entries[i][0], len(leaves), len(leaf), 0])
+            leaves += leaf
+        root = directory(pointers)
+        if len(root) <= limit:
+            return root, bytes(leaves)
+        if len(pointers) == 1:
+            raise SystemExit("PMTiles 根目錄放不進上限")
+        size *= 2
+
+
+def write_pmtiles(path, layers: list[tuple], attribution: str, jobs: int, root_limit: int = ROOT_LIMIT) -> int:
+    """寫出 PMTiles，回傳圖磚數。
+
+    layers：(名稱, features, 屬性欄, zooms)。bounds 取第一個圖層所有外環的外框。
+    """
+    zooms = range(min(z[0] for *_, z in layers), max(z[-1] for *_, z in layers) + 1)
+    tasks = [(z, [(name, features) for name, features, _, wanted in layers if z in wanted]) for z in zooms]
     if jobs > 1:
         with concurrent.futures.ProcessPoolExecutor(jobs) as ex:
             tiles = [t for batch in ex.map(zoom_tiles, tasks) for t in batch]
@@ -204,30 +250,31 @@ def write_pmtiles(path, layer: str, features: list, fields: list[str], attributi
             prev[3] += 1
         else:
             entries.append([tid, offsets[blob], len(blob), 1])
-    root = directory(entries)
-    # 規格：檔頭加根目錄要在前 16,384 bytes 內。超過就要做葉目錄，這裡的資料量用不到。
-    if len(root) > 16_384 - 127:
-        raise SystemExit("PMTiles 根目錄超過 16 KiB，尚未支援葉目錄")
+    root, leaves = split_directory(entries, root_limit)
     meta = {
         "name": path.stem,
         "attribution": attribution,
-        "vector_layers": [{"id": layer, "fields": {f: "String" for f in fields}, "minzoom": zooms[0], "maxzoom": zooms[-1]}],
+        "vector_layers": [
+            {"id": name, "fields": {f: "String" for f in fields}, "minzoom": wanted[0], "maxzoom": wanted[-1]}
+            for name, _, fields, wanted in layers
+        ],
     }
     metadata = gzip.compress(json.dumps(meta, ensure_ascii=False, separators=(",", ":")).encode(), 9, mtime=0)
-    corners = np.concatenate([outer for _, polygons in features for outer, _ in polygons])
+    corners = np.concatenate([outer for _, polygons in layers[0][1] for outer, _ in polygons])
     (x0, y0), (x1, y1) = corners.min(axis=0), corners.max(axis=0)
     lon = lambda x: round((x * 360 - 180) * 1e7)
     lat = lambda y: round(math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * y)))) * 1e7)
     meta_at = 127 + len(root)
-    data_at = meta_at + len(metadata)
+    leaf_at = meta_at + len(metadata)
+    data_at = leaf_at + len(leaves)
     header = b"PMTiles\x03" + struct.pack(
         "<11Q6B4iB2i",
-        127, len(root), meta_at, len(metadata), data_at, 0, data_at, len(data),
+        127, len(root), meta_at, len(metadata), leaf_at, len(leaves), data_at, len(data),
         sum(e[3] for e in entries), len(entries), len(offsets),
         1, 2, 2, 1, zooms[0], zooms[-1],
         lon(x0), lat(y1), lon(x1), lat(y0),
         zooms[0], (lon(x0) + lon(x1)) // 2, (lat(y0) + lat(y1)) // 2,
     )  # fmt: skip
     assert len(header) == 127
-    path.write_bytes(header + root + metadata + bytes(data))
+    path.write_bytes(header + root + metadata + leaves + bytes(data))
     return len(tiles)
