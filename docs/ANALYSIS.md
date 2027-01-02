@@ -179,7 +179,7 @@ GEO_DATA=data/out/synthetic/build/dist node web/tests/e2e.mjs <playwright 套件
 
 - Playwright 與 axe 版本鎖在 `web/e2e/package-lock.json`。Chrome 沒鎖版本，跟著 runner。
 - 新的兩個 job **還沒在 GitHub 上跑過**。2027-01-02 在 Windows 本機照步驟跑過；沒跑的是安裝步驟（Node 套件、apt、pip、cargo install）和 `cargo cyclonedx`（這台沒裝）。
-- CI 沒跑型別檢查（倉庫還沒有鎖定版本的 TypeScript）。
+- CI 沒跑型別檢查（倉庫還沒有鎖定版本的 TypeScript）。2027-01-02 在本機用 7.0.2 與 6.0.3 各跑一次，沒有錯誤；內建型別缺的兩個 WebGPU 宣告補在 `web/webgpu.d.ts`。
 
 ## WebMCP：目前不做
 
