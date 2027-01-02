@@ -1,16 +1,20 @@
 // 匯出：CSV、GeoJSON 的內容與圖卡。CSV 與 GeoJSON 不碰 DOM，可以在 Node 裡測。
 
 import { FIRST_YEAR, type Accident, type Summary } from "./core.ts";
+import type { PlaceKind } from "./search.ts";
 import type { Strings } from "./strings.ts";
 
 export interface Context {
   name: string;
+  kind: PlaceKind;
   center: readonly [number, number];
   /** 目前篩選條件的文字；沒有篩選是空字串。 */
   filter: string;
   /** 匯出日期 yyyy-mm-dd。 */
   today: string;
   sources: string[];
+  /** 篩選選了幾項；圖卡放不下全部文字時用。 */
+  filters: number;
   license: { title: string; url: string };
 }
 
@@ -39,18 +43,18 @@ function field(value: string | number | null): string {
 /** 開頭的說明行不能有逗號、引號或換行，才不會被切成好幾欄。 */
 function notes(c: Context, count: number, t: Strings): string[] {
   return [
-    t.scope(c.name),
-    `${t.years}　${c.filter || t.noFilter}　${t.countNote(count)}　${t.exportedOn(c.today)}`,
+    `${c.name}${t.gap}${t.radius(c.kind)}`,
+    [t.years, c.filter || t.noFilter, t.countNote(count), t.exportedOn(c.today)].join(t.gap),
     t.caution,
-    ...t.limits,
-    ...c.sources.map((s) => `${t.sourceLabel}：${s}`),
-    `${t.licenseLabel}：${c.license.title} ${c.license.url}`,
-  ].map((line) => `# ${line.replaceAll(",", "，").replaceAll('"', "”").replaceAll(/[\r\n]+/g, " ")}`);
+    ...t.limits(c.kind),
+    ...c.sources.map((s) => `${t.sourceLabel}${t.colon}${s}`),
+    `${t.licenseLabel}${t.colon}${c.license.title} ${c.license.url}`,
+  ].map((line) => `# ${line.replaceAll(",", t.comma).replaceAll('"', "”").replaceAll(/[\r\n]+/g, " ")}`);
 }
 
 export function toCsv(rows: Accident[], c: Context, t: Strings): string {
   const body = rows.map((a) =>
-    [day(a.date), clock(a.time), `A${a.class}`, known(a.dead), known(a.injured), t.kinds[a.kind] ?? "", partyNames(a.parties, t).join("、"), a.lon, a.lat]
+    [day(a.date), clock(a.time), `A${a.class}`, known(a.dead), known(a.injured), t.kinds[a.kind] ?? "", partyNames(a.parties, t).join(t.list), a.lon, a.lat]
       .map(field)
       .join(","),
   );
@@ -61,7 +65,8 @@ export function toGeoJson(rows: Accident[], c: Context, t: Strings): string {
   return JSON.stringify({
     type: "FeatureCollection",
     metadata: {
-      scope: t.scope(c.name),
+      place: c.name,
+      scope: t.radius(c.kind),
       center: c.center,
       radius_m: 500,
       years: [FIRST_YEAR, FIRST_YEAR + 7],
@@ -69,7 +74,7 @@ export function toGeoJson(rows: Accident[], c: Context, t: Strings): string {
       count: rows.length,
       exported: c.today,
       caution: t.caution,
-      limits: t.limits,
+      limits: t.limits(c.kind),
       sources: c.sources,
       license: c.license,
     },
@@ -89,22 +94,16 @@ export function toGeoJson(rows: Accident[], c: Context, t: Strings): string {
   });
 }
 
-/** 依寬度折行；中文逐字、英數連在一起。 */
+/** 依寬度折行；中文逐字、英數連在一起，標點不放行首。 */
 function wrap(ctx: CanvasRenderingContext2D, text: string, width: number): string[] {
   const lines: string[] = [];
   let line = "";
-  for (const piece of text.match(/[\w.:/–-]+|./gu) ?? []) {
+  for (const piece of text.match(/[\w.:;/()–-]+|.[，。、；：）]*/gu) ?? []) {
     if (line && ctx.measureText(line + piece).width > width) {
-      // 標點不放行首。
-      if (/^[，。、；：）]$/.test(piece)) {
-        lines.push(line + piece);
-        line = "";
-        continue;
-      }
       lines.push(line);
       line = "";
     }
-    line += piece;
+    if (line || piece !== " ") line += piece;
   }
   if (line) lines.push(line);
   return lines;
@@ -132,17 +131,22 @@ export async function toCard(s: Summary, slots: number[], parties: number[], c: 
   ctx.fillStyle = paper;
   ctx.fillRect(0, 0, 1080, 1350);
 
+  /** 縮小到一行放得下的字級。 */
+  const fit = (text: string, px: number, weight: number): number => {
+    ctx.font = `${weight} ${px}px ${font}`;
+    return Math.floor(Math.min(px, (px * (right - left)) / ctx.measureText(text).width));
+  };
   write(t.card.title, left, 104, 30, accent, 600);
-  ctx.font = `600 52px ${font}`;
-  // 校名太長就縮小到一行放得下。
-  write(c.name, left, 176, Math.floor(Math.min(52, (52 * (right - left)) / ctx.measureText(c.name).width)), ink, 600);
+  write(c.name, left, 176, fit(c.name, 52, 600), ink, 600);
   let y = 240;
   const number = write(t.n(s.count), left, y + 112, 148, ink, 600);
   write(t.card.unit, left + number + 20, y + 112, 44);
   write(t.years, right, y + 64, 30, muted, 400, "right");
   write(t.card.casualties(s.dead, s.injured), right, y + 110, 30, ink, 400, "right");
   y += 156;
-  write(c.filter || t.noFilter, left, y + 8, 28, muted);
+  const filter = c.filter || t.noFilter;
+  const px = fit(filter, 28, 400);
+  write(px < 20 ? t.card.manyFilters(c.filters) : filter, left, y + 8, Math.max(20, px), muted);
   y += 44;
   line(y);
 
@@ -175,7 +179,7 @@ export async function toCard(s: Summary, slots: number[], parties: number[], c: 
 
   y = base + 84;
   ctx.font = `400 23px ${font}`;
-  const foot = [t.caution, `${t.sourceLabel}：${c.sources.join("；")}`, `${t.licenseLabel}：${c.license.title}　${t.exportedOn(c.today)}　${t.scope("").trim()}`];
+  const foot = [t.caution, `${t.sourceLabel}${t.colon}${c.sources.join(t.and)}`, [`${t.licenseLabel}${t.colon}${c.license.title}`, t.exportedOn(c.today), t.radius(c.kind)].join(t.gap)];
   for (const [i, text] of foot.entries()) {
     for (const part of wrap(ctx, text, right - left)) {
       write(part, left, y, 23, i ? muted : ink);

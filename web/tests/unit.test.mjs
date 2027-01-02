@@ -5,13 +5,17 @@ import { gzipSync } from "node:zlib";
 import { readDirectory, tileId } from "../src/basemap.ts";
 import { safeText, toCsv, toGeoJson } from "../src/export.ts";
 import { decodePoints } from "../src/points.ts";
-import { SchoolIndex } from "../src/search.ts";
+import { siteHeaders } from "../headers.mjs";
+import { en } from "../src/english.ts";
+import { PlaceIndex, parsePoint } from "../src/search.ts";
 import { zh as t } from "../src/strings.ts";
 
 const context = {
   name: '=HYPERLINK("x"),合成國小',
+  kind: "school",
   center: [120.3, 22.65],
   filter: "行人、自行車",
+  filters: 2,
   today: "2027-01-02",
   sources: ["合成來源"],
   license: { title: "合成授權", url: "https://example.com/license" },
@@ -55,7 +59,7 @@ test("GeoJSON：筆數、座標順序、來源與限制都在", () => {
 
 test("搜尋：簡稱、臺台互通、多個關鍵字、短校名在前", () => {
   const school = (name, county, lon = 120) => ({ name, county, lon, lat: 23 });
-  const index = new SchoolIndex([
+  const index = new PlaceIndex([
     school("高雄市燕巢區燕巢國民小學尖山分校", "高雄市"),
     school("高雄市燕巢區燕巢國民小學", "高雄市"),
     school("臺北市立建國高級中學", "臺北市", 121),
@@ -67,6 +71,41 @@ test("搜尋：簡稱、臺台互通、多個關鍵字、短校名在前", () =>
   assert.equal(index.nearest(121.0001, 23).county, "臺北市");
   assert.equal(index.nearest(119, 23), undefined);
   assert.equal(index.nearest(Number.NaN, 23), undefined);
+});
+
+test("座標：兩種順序、全形、取整到小數 4 位；不是座標、不在台灣要分清楚", () => {
+  const point = { lon: 120.4831, lat: 22.8881 };
+  for (const text of ["22.88812, 120.48306", "120.48306,22.88812", "２２.８８８１，１２０.４８３１", "(22.8881°N 120.4831°E)", " 22.8881 120.4831 "]) assert.deepEqual(parsePoint(text), point, text);
+  for (const text of ["旗山國小", "22.8881", "107 年 114 校", "22.8881, 120.4831, 3", ""]) assert.equal(parsePoint(text), null, text);
+  for (const text of ["35.68, 139.76", "0, 0", "22.88, 20.48", "999, 999"]) assert.equal(parsePoint(text), "outside", text);
+});
+
+test("英文：除了舉例與語言切換沒有漢字；匯出檔說明行沒有逗號", () => {
+  const texts = [];
+  const walk = (value, key) => {
+    if (typeof value === "string") texts.push([key, value]);
+    else if (typeof value === "function") walk(key === "limits" ? ["school", "station", "point"].flatMap((k) => value(k)) : value.length === 1 ? value(3) : "", key);
+    else for (const [k, v] of Object.entries(value)) walk(v, Number.isNaN(Number(k)) ? k : key);
+  };
+  walk(en, "");
+  assert.ok(texts.length > 90);
+  assert.deepEqual(texts.filter(([key, v]) => /\p{Script=Han}/u.test(v) && !["otherName", "noResult"].includes(key)), []);
+  const notes = ["school", "station", "point"].flatMap((kind) => toCsv(rows, { ...context, name: en.point(22.8881, 120.4831), kind, filter: "", filters: 0 }, en).slice(1).split("\r\n").filter((l) => l.startsWith("# ")));
+  assert.ok(notes.every((l) => !/[",]/.test(l)));
+  // 逗號是寫的時候就避開，不是靠替換成分號。
+  for (const line of [en.caution, ...en.limits("point"), en.radius("school"), en.countNote(1234), en.exportedOn("2027-01-02")]) assert.ok(!line.includes(","), line);
+  const body = toCsv(rows, context, en).trimEnd().split("\r\n").slice(-3);
+  assert.equal(body[0], "date,time,class,deaths,injured,crash_type,involved,longitude,latitude");
+  assert.equal(body[1], "2018-01-05,07:05:00,A2,0,1,Person and vehicle,Pedestrians; Motorcycles and scooters,120.3001,22.6502");
+});
+
+test("標頭設定讀得出來，內容安全政策沒有放寬", () => {
+  const headers = siteHeaders();
+  const csp = headers["content-security-policy"];
+  for (const part of ["default-src 'none'", "frame-ancestors 'none'", "require-trusted-types-for 'script'"]) assert.ok(csp.includes(part), part);
+  assert.ok(!/unsafe-inline|'unsafe-eval'|https?:|\*/.test(csp));
+  assert.match(headers["permissions-policy"], /geolocation=\(\)/);
+  assert.equal(headers["x-content-type-options"], "nosniff");
 });
 
 test("圖磚編號照 PMTiles 規格，目錄解碼含相鄰省略", () => {

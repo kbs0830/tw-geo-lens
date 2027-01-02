@@ -1,20 +1,20 @@
 <!doctype html>
-<html lang="{{lang}}" data-source="./data/">
+<html lang="{{lang}}" data-source="{{root}}data/">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'">
-<title>{{title}}｜{{site}}</title>
+<meta http-equiv="Content-Security-Policy" content="{{csp}}">
+<title>{{title}} | {{site}}</title>
 <meta name="description" content="{{description}}">
 <meta name="color-scheme" content="light dark">
-<link rel="icon" href="icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="style.css">
-<link rel="modulepreload" href="app.js">
+<link rel="icon" href="{{root}}icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="{{root}}style.css">
+<link rel="modulepreload" href="{{root}}app.js">
 </head>
 <body>
 <a class="skip" href="#result">{{skip}}</a>
 <header class="bar wrap">
-  <p class="site">{{site}}</p>
+  <p class="site">{{site}} <a id="language" href="{{otherPage}}" lang="{{otherLang}}" hreflang="{{otherLang}}">{{otherName}}</a></p>
   <div class="search">
     <label for="school">{{search}}</label>
     <input id="school" type="text" role="combobox" autocomplete="off" spellcheck="false" enterkeyhint="search"
@@ -27,18 +27,19 @@
 
 <main id="result" class="wrap" tabindex="-1" aria-busy="true">
   <section class="answer" aria-labelledby="name">
-    <h1 id="name"></h1>
+    <h1 id="name">{{title}}</h1>
     <p id="answer" class="lead"></p>
     <p id="commute"></p>
     <dl id="figures" class="figures"></dl>
     <p id="caution" class="caution"></p>
     <p id="few" class="caution" hidden></p>
+    <p id="announce" class="hidden" role="status"></p>
     <p id="problem" role="alert" hidden><span></span> <button type="button" id="retry"></button></p>
   </section>
 
   <section class="map" aria-labelledby="map-title">
     <h2 id="map-title" class="hidden">{{map}}</h2>
-    <div id="map" tabindex="0" role="application" aria-describedby="map-hint"></div>
+    <div id="map" tabindex="0" role="application" aria-label="{{map}}" aria-describedby="map-hint"></div>
     <div class="tools">
       <button type="button" id="zoom-in" aria-label="{{zoomIn}}">＋</button>
       <button type="button" id="zoom-out" aria-label="{{zoomOut}}">－</button>
@@ -51,7 +52,7 @@
 
   <section class="filters" aria-labelledby="filters-title">
     <div class="head">
-      <h2 id="filters-title">{{filters}}</h2>
+      <h2 id="filters-title" tabindex="-1">{{filters}}</h2>
       <p class="quiet">{{filtersHint}}</p>
     </div>
     <div class="facets">
@@ -69,7 +70,7 @@
     </div>
     <svg id="months" viewBox="0 0 96 40" preserveAspectRatio="none" aria-hidden="true"></svg>
     <ol id="axis" class="axis" aria-hidden="true"></ol>
-    <details><summary>{{table}}</summary><div class="scroll" tabindex="0" role="region" aria-labelledby="trend-title"><table id="table"></table></div></details>
+    <details><summary>{{table}}</summary><div class="scroll" tabindex="0" role="region" aria-label="{{table}}"><table id="table"></table></div></details>
   </section>
 
   <section class="places" aria-labelledby="cells-title">
@@ -98,7 +99,7 @@
     <h2 id="about-title">{{about}}</h2>
     <ul id="limits"></ul>
     <p id="traffic"></p>
-    <details><summary>{{sources}}</summary><ul id="sources"></ul></details>
+    <details><summary>{{sources}}</summary><ul id="sources" lang="zh-Hant-TW"></ul></details>
   </section>
 </main>
 
@@ -106,6 +107,6 @@
   <p id="bar-text" role="status"></p>
   <button type="button" id="clear">{{clear}}</button>
 </div>
-<script type="module" src="app.js"></script>
+<script type="module" src="{{root}}app.js"></script>
 </body>
 </html>

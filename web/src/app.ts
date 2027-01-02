@@ -3,8 +3,13 @@ import { CELL_M, Engine, FIRST_YEAR, NO_FILTER, type Cell, type Filter, type Sum
 import { toCard, toCsv, toGeoJson, type Context } from "./export.ts";
 import { MapView } from "./map.ts";
 import { decodePoints } from "./points.ts";
-import { SchoolIndex, type School } from "./search.ts";
-import { zh as t } from "./strings.ts";
+import { en } from "./english.ts";
+import { PlaceIndex, parsePoint, roundPoint, type Place } from "./search.ts";
+import { zh, type Strings } from "./strings.ts";
+import { inRange } from "./view.ts";
+
+const english = document.documentElement.lang === "en";
+const t: Strings = english ? en : zh;
 
 const DEFAULT_SCHOOL = "高雄市旗山區旗山國民小學";
 /** 少於這個件數不排集中位置；單格少於 MIN_CELL 件不列。 */
@@ -56,7 +61,7 @@ function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLEle
 }
 
 interface Provenance {
-  license: { title: string; url: string; statement: string[] };
+  license: { id: string; title: string; url: string; statement: string[] };
   attribution: string[];
   outputs: { name: string; file: string; records: number | null; bytes: number }[];
 }
@@ -68,65 +73,89 @@ const json = async <T>(file: string): Promise<T> => {
   return (await res.json()) as T;
 };
 
-const state: { school: School | null; filter: Filter; all: Summary | null; current: Summary | null; busy: AbortController | null } = {
-  school: null,
+const state: { place: Place | null; filter: Filter; all: Summary | null; current: Summary | null; busy: AbortController | null } = {
+  place: null,
   filter: { ...NO_FILTER },
   all: null,
   current: null,
   busy: null,
 };
-const map = new MapView($("map"), new BoundaryBasemap(`${base}taiwan-admin.pmtiles`));
+const map = new MapView($("map"), new BoundaryBasemap(`${base}taiwan-admin.pmtiles`, t.county));
 let engine: Engine;
 let provenance: Provenance;
-let index: SchoolIndex;
+let index: PlaceIndex;
 const output = (name: string) => provenance.outputs.find((o) => o.name === name)!;
 
-// ---- 網址：學校座標與篩選都在 # 後面，可以直接分享 ----
+/** 自選位置；不在台灣一帶回傳 null。 */
+function chosen(lon: number, lat: number): Place | null {
+  [lon, lat] = [roundPoint(lon), roundPoint(lat)];
+  return inRange(lon, lat) ? { kind: "point", name: t.point(lat, lon), county: "", lon, lat } : null;
+}
 
-function readHash(): { school: School | undefined; filter: Filter } {
+// ---- 網址：圓心座標與篩選都在 # 後面，可以直接分享；# 後面的內容瀏覽器不會送給伺服器 ----
+
+function readHash(): { place: Place | null | undefined; filter: Filter } {
   const q = new URLSearchParams(location.hash.slice(1));
-  const [lon = NaN, lat = NaN] = (q.get("at") ?? "").split(",").map(Number);
+  const pair = (key: string): [number, number] => {
+    const [lon = NaN, lat = NaN] = (q.get(key) ?? "").split(",").map(Number);
+    return [lon, lat];
+  };
   const masks = (q.get("f") ?? "").split(".").map((v) => (/^\d{1,15}$/.test(v) ? Number(v) : 0));
   const [years = 0, slots = 0, kinds = 0, parties = 0] = masks;
   const asked: Filter = { years, slots, kinds, parties };
   // 只留畫面上真的有的選項，手改的網址不會出現看不見的篩選。
   const filter = { ...NO_FILTER };
   for (const o of OPTIONS) if (has(asked, o)) filter[o.facet] += o.mask;
-  return { school: index.nearest(lon, lat), filter };
+  return { place: q.has("point") ? chosen(...pair("point")) : index.nearest(...pair("at")), filter };
 }
 
 function writeHash(): void {
-  if (!state.school) return;
+  if (!state.place) return;
+  const { kind, lon, lat } = state.place;
   const { years, slots, kinds, parties } = state.filter;
   const f = [years, slots, kinds, parties];
-  const at = `at=${state.school.lon.toFixed(5)},${state.school.lat.toFixed(5)}`;
+  const at = kind === "point" ? `point=${lon.toFixed(4)},${lat.toFixed(4)}` : `at=${lon.toFixed(5)},${lat.toFixed(5)}`;
   history.replaceState(null, "", `#${at}${f.some(Boolean) ? `&f=${f.join(".")}` : ""}`);
+  $<HTMLAnchorElement>("language").href = `${t.page.otherPage}${location.search}${location.hash}`;
 }
 
 // ---- 查詢 ----
 
-async function select(school: School, filter: Filter = NO_FILTER): Promise<void> {
+/** `visit`：使用者換了圓心，留一筆瀏覽紀錄，按上一頁回得去。 */
+async function select(place: Place, { filter = state.filter, visit = false } = {}): Promise<void> {
   state.busy?.abort();
   const mine = new AbortController();
   state.busy = mine;
-  state.school = school;
+  state.place = place;
   state.filter = { ...filter };
   $("result").setAttribute("aria-busy", "true");
   $("problem").hidden = true;
-  $("search-status").textContent = t.loading(school.name);
+  $("search-status").textContent = t.loading(place.name);
   try {
-    const traffic = await engine.load([school.lon, school.lat], mine.signal);
+    const traffic = await engine.load([place.lon, place.lat], mine.signal);
     if (state.busy !== mine) return;
     state.busy = null;
     state.all = engine.summary(NO_FILTER);
     $("search-status").textContent = "";
     $("traffic").textContent = t.traffic(traffic.bytes, output("accidents").bytes);
+    if (visit) history.pushState(null, "", location.href);
     render();
+    $("announce").textContent = t.announce(place.name, state.all.count);
   } catch (error) {
     if (state.busy !== mine) return;
     state.busy = null;
-    fail(error);
+    broken(error);
   }
+}
+
+/** 查詢沒成功：收起上一個地點的數字，只留名稱、原因與重試，不讓人看錯或匯出錯的。 */
+function broken(error: unknown): void {
+  state.all = null;
+  if (state.place) $("name").textContent = state.place.name;
+  $("result").dataset["empty"] = "";
+  $("result").removeAttribute("aria-busy");
+  $("bar").hidden = true;
+  fail(error);
 }
 
 function fail(error: unknown): void {
@@ -181,26 +210,27 @@ function showPeak(): void {
 function describeFilter(): string {
   const facets: Facet[] = ["slots", "parties", "kinds", "years"];
   return facets
-    .map((facet) => OPTIONS.filter((o) => o.facet === facet && has(state.filter, o)).map((o) => o.label).join("、"))
+    .map((facet) => OPTIONS.filter((o) => o.facet === facet && has(state.filter, o)).map((o) => o.label).join(t.or))
     .filter(Boolean)
-    .join("；");
+    .join(t.and);
 }
 
-function place(c: Cell): string {
+function whereIs(c: Cell, kind: Place["kind"]): string {
   const [x, y] = [(c.column + 0.5) * CELL_M, (c.row + 0.5) * CELL_M];
-  return t.place(Math.hypot(x, y), (Math.atan2(y, x) * 180) / Math.PI);
+  return t.place(Math.hypot(x, y), (Math.atan2(y, x) * 180) / Math.PI, kind);
 }
 
 function render(): void {
   // 載入中先記住選項，查完會一起畫。
-  if (state.busy || !state.school || !state.all) return;
-  const { school, all } = state;
+  if (state.busy || !state.place || !state.all) return;
+  const { place, all } = state;
   const s = engine.summary(state.filter);
   state.current = s;
   const active = Object.values(state.filter).some(Boolean);
 
-  $("name").textContent = school.name;
-  const words = t.answer(all.count);
+  $("name").textContent = place.name;
+  $("name").lang = (place.kind === "point" ? t : zh).page.lang; // 校名、站名在英文頁也是中文
+  const words = t.answer(all.count, place.kind);
   $("answer").replaceChildren(words.before, h("strong", {}, words.number), words.after);
   const [morning = 0, , afternoon = 0] = slotCounts(all);
   $("commute").textContent = all.count ? t.commute(morning + afternoon, all.count) : "";
@@ -212,8 +242,9 @@ function render(): void {
       [t.figures.bicycle, t.crashes(all.parties[1]!)],
     ] as const).map(([name, value]) => h("div", {}, h("dt", {}, name), h("dd", {}, value))),
   );
-  $("few").hidden = all.count === 0 || all.count >= MIN_RANKED;
-  $("few").textContent = t.few(all.count);
+  const empty = all.count === 0;
+  $("few").hidden = empty ? place.kind !== "point" : all.count >= MIN_RANKED;
+  $("few").textContent = empty ? t.emptyPoint : t.few(all.count);
 
   const most: Record<string, number> = {};
   for (const { o } of buttons) most[o.facet] = Math.max(most[o.facet] ?? 1, o.count(s));
@@ -233,7 +264,7 @@ function render(): void {
     bar.setAttribute("y", String(40 - height));
   }
   showPeak();
-  const head = h("tr", {}, h("th", {}), ...Array.from({ length: 12 }, (_, m) => h("th", { scope: "col" }, `${m + 1} 月`)));
+  const head = h("tr", {}, h("td", {}), ...Array.from({ length: 12 }, (_, m) => h("th", { scope: "col" }, t.monthShort(m + 1))));
   $("table").replaceChildren(
     h("thead", {}, head),
     h("tbody", {}, ...Array.from({ length: 8 }, (_, y) =>
@@ -246,7 +277,7 @@ function render(): void {
   $("cells-empty").textContent = s.count < MIN_RANKED ? t.cellsFew(s.count) : t.cellsFlat;
   $("cells").replaceChildren(
     ...ranked.map((c, i) => {
-      const button = h("button", { type: "button" }, h("span", {}, `${i + 1}`), h("span", {}, place(c)), h("span", {}, t.crashes(c.count)), h("small", {}, t.casualties(c.dead, c.injured)));
+      const button = h("button", { type: "button" }, h("span", {}, `${i + 1}`), h("span", {}, whereIs(c, place.kind)), h("span", {}, t.crashes(c.count)), h("small", {}, t.casualties(c.dead, c.injured)));
       button.addEventListener("click", () => {
         map.focusCell(c);
         $("map").scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
@@ -260,9 +291,11 @@ function render(): void {
   $("export-count").textContent = t.exportCount(s.count);
   $("export-status").textContent = "";
   for (const id of ["csv", "geojson", "card"]) $<HTMLButtonElement>(id).disabled = s.count === 0;
-  $("map").setAttribute("aria-label", t.mapLabel(school.name));
-  map.setScene({ ...school, accidents: engine.accidents(state.filter), cells: s.cells, ranked });
-  document.title = `${school.name}｜${t.page.title}`;
+  $("map").setAttribute("aria-label", t.mapLabel(place.name));
+  map.setScene({ lon: place.lon, lat: place.lat, accidents: engine.accidents(state.filter), cells: s.cells, ranked });
+  $("limits").replaceChildren(...t.limits(place.kind).map((line) => h("li", {}, line)));
+  document.title = `${place.name} | ${t.page.title}`;
+  delete $("result").dataset["empty"];
   $("result").removeAttribute("aria-busy");
   writeHash();
 }
@@ -272,7 +305,7 @@ function render(): void {
 function setupSearch(): void {
   const input = $<HTMLInputElement>("school");
   const list = $("options");
-  let hits: School[] = [];
+  let hits: Place[] = [];
   let active = -1;
   const close = (): void => {
     list.hidden = true;
@@ -285,17 +318,19 @@ function setupSearch(): void {
     for (const [i, item] of [...list.children].entries()) item.setAttribute("aria-selected", String(i === active));
     input.setAttribute("aria-activedescendant", `option-${active}`);
   };
-  const choose = (school: School): void => {
+  const choose = (place: Place): void => {
     input.value = "";
     close();
-    input.blur();
-    void select(school);
+    $("result").focus({ preventScroll: true }); // 收起手機鍵盤，接著按 Tab 從結果開始
+    void select(place, { visit: true });
   };
   const update = (): void => {
-    hits = index.search(input.value);
+    const point = parsePoint(input.value);
+    hits = point === null ? index.search(input.value) : point === "outside" ? [] : [chosen(point.lon, point.lat)!];
     list.replaceChildren(
       ...hits.map((s, i) => {
-        const item = h("li", { id: `option-${i}`, role: "option" }, h("span", {}, s.name), h("small", {}, s.county));
+        const note = { school: t.county(s.county), station: t.station, point: t.usePoint }[s.kind];
+        const item = h("li", { id: `option-${i}`, role: "option" }, h("span", { lang: (s.kind === "point" ? t : zh).page.lang }, s.name), h("small", {}, note));
         // 用 pointerdown 擋掉輸入框失焦，不然清單會先關掉。
         item.addEventListener("pointerdown", (e) => e.preventDefault());
         item.addEventListener("click", () => choose(s));
@@ -303,7 +338,7 @@ function setupSearch(): void {
       }),
     );
     const typed = input.value.trim();
-    $("search-status").textContent = typed ? (hits.length ? t.results(hits.length) : t.noResult(typed)) : "";
+    $("search-status").textContent = !typed ? "" : point === "outside" ? t.outside : hits.length ? t.results(hits.length) : t.noResult(typed);
     if (!hits.length) return close();
     list.hidden = false;
     input.setAttribute("aria-expanded", "true");
@@ -311,10 +346,15 @@ function setupSearch(): void {
   };
   input.addEventListener("input", update);
   input.addEventListener("focus", () => input.value && update());
-  input.addEventListener("blur", close);
+  // 清單收起來，「幾筆結果」也跟著收；找不到的說明留著。
+  const leave = (): void => {
+    if (!list.hidden) $("search-status").textContent = "";
+    close();
+  };
+  input.addEventListener("blur", leave);
   input.addEventListener("keydown", (e) => {
     if (e.isComposing) return; // 注音選字中的 Enter、方向鍵不攔
-    if (e.key === "Escape") close();
+    if (e.key === "Escape") leave();
     else if (e.key === "Enter" && !list.hidden) choose(hits[active]!);
     else if (e.key === "ArrowDown" && !list.hidden) mark((active + 1) % hits.length);
     else if (e.key === "ArrowUp" && !list.hidden) mark((active - 1 + hits.length) % hits.length);
@@ -325,16 +365,17 @@ function setupSearch(): void {
 
 // ---- 匯出 ----
 
-/** 事故八個年度的顯名合成一行，其餘照原文。 */
-function credits(lines: string[]): string[] {
+/** 匯出檔用到的來源：事故八個年度的顯名合成一行，再加圓心的來源（自選位置沒有），都照原文。 */
+function credits(lines: string[], kind: Place["kind"]): string[] {
+  const centre = { school: "各級學校範圍圖", station: "車站", point: "" }[kind];
   const years = lines.flatMap((l) => /^內政部警政署 (\d+)年 傷亡道路交通事故資料$/.exec(l)?.[1] ?? []);
-  return [`內政部警政署 ${years[0]}–${years.at(-1)}年 傷亡道路交通事故資料`, ...lines.filter((l) => l.includes("各級學校範圍圖"))];
+  return [`內政部警政署 ${years[0]}–${years.at(-1)}年 傷亡道路交通事故資料`, ...(centre ? lines.filter((l) => l.includes(centre)) : [])];
 }
 
 function setupExport(): void {
   const save = (blob: Blob, ext: string): void => {
     const url = URL.createObjectURL(blob);
-    const file = t.file(state.school!.name, ext);
+    const file = t.file(state.place!.name, ext);
     h("a", { href: url, download: file }).click();
     setTimeout(() => URL.revokeObjectURL(url), 60_000);
     $("export-status").textContent = t.exported(file);
@@ -342,12 +383,14 @@ function setupExport(): void {
   const context = (): Context => {
     const now = new Date();
     return {
-      name: state.school!.name,
-      center: [state.school!.lon, state.school!.lat],
+      name: state.place!.name,
+      kind: state.place!.kind,
+      center: [state.place!.lon, state.place!.lat],
       filter: describeFilter(),
+      filters: OPTIONS.filter((o) => has(state.filter, o)).length,
       today: [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((v) => String(v).padStart(2, "0")).join("-"),
-      sources: credits(provenance.attribution),
-      license: { title: provenance.license.title, url: provenance.license.url },
+      sources: credits(provenance.attribution, state.place!.kind),
+      license: { title: t.license(provenance.license.title, provenance.license.id), url: provenance.license.url },
     };
   };
   const on = (id: string, run: () => void | Promise<void>): void => {
@@ -370,6 +413,7 @@ function setupTaiwan(): void {
   const button = $<HTMLButtonElement>("taiwan");
   const file = output("accidents-overview");
   button.textContent = t.taiwan(file.records ?? 0, file.bytes);
+  map.pointsChanged = (kind) => ($("drawn").textContent = t.drawn(file.records ?? 0, kind));
   button.addEventListener("click", async () => {
     if (map.renderer) return map.showTaiwan();
     button.disabled = true;
@@ -379,7 +423,6 @@ function setupTaiwan(): void {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const points = await decodePoints(new Uint8Array(await res.arrayBuffer()));
       await map.setPoints(points, new URLSearchParams(location.search).get("renderer") === "canvas2d");
-      $("drawn").textContent = t.drawn(points.count, map.renderer!);
       button.textContent = t.taiwanShow;
       map.showTaiwan();
     } catch (error) {
@@ -394,37 +437,48 @@ function setupTaiwan(): void {
 
 async function start(): Promise<void> {
   $("problem").hidden = true;
-  const schools = json<GeoJSON>("schools.geojson");
+  const lists = Promise.all([json<GeoJSON>("schools.geojson"), json<GeoJSON>("stations.geojson")]);
   provenance = await json<Provenance>("provenance.json");
-  engine = await Engine.create(fetch("query.wasm"), base + output("accidents").file, base + output("accidents-index").file);
+  engine = await Engine.create(fetch(new URL("query.wasm", import.meta.url)), base + output("accidents").file, base + output("accidents-index").file);
   void engine.ready().catch(() => {}); // 先抓索引；真的失敗時 select 會再報一次
-  index = new SchoolIndex((await schools).features.map((f) => ({ ...f.properties, lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1] })));
+  const places = (await lists).flatMap(({ features }, i) =>
+    features
+      .filter((f) => !f.properties.exit) // 捷運出入口不當圓心
+      .map((f): Place => {
+        const [lon, lat] = f.geometry.coordinates;
+        return { kind: i ? "station" : "school", name: f.properties.name.replaceAll("_", " "), county: f.properties.county ?? "", lon, lat };
+      }),
+  );
+  index = new PlaceIndex(places, (p) => (english ? t.county(p.county) : ""));
   $("sources").replaceChildren(...provenance.attribution.map((line) => h("li", {}, line)));
   setupSearch();
   setupExport();
   setupTaiwan();
   const open = (): void => {
-    const { school, filter } = readHash();
-    const next = school ?? index.schools.find((s) => s.name === DEFAULT_SCHOOL) ?? index.schools[0]!;
-    void select(next, filter);
+    const { place, filter } = readHash();
+    void select(place ?? index.places.find((p) => p.name === DEFAULT_SCHOOL) ?? index.places[0]!, { filter });
+  };
+  map.picked = (lon, lat) => {
+    const place = chosen(lon, lat);
+    if (place) void select(place, { visit: true });
   };
   addEventListener("hashchange", open);
   open();
 }
 
 interface GeoJSON {
-  features: { geometry: { coordinates: [number, number] }; properties: { name: string; county: string } }[];
+  features: { geometry: { coordinates: [number, number] }; properties: { name: string; county?: string; exit?: boolean } }[];
 }
 
 $("caution").textContent = t.caution;
-$("limits").replaceChildren(...t.limits.map((line) => h("li", {}, line)));
 $("retry").textContent = t.retry;
-$("retry").addEventListener("click", () => (state.school ? void select(state.school, state.filter) : void start().catch(fail)));
+$("retry").addEventListener("click", () => (state.place ? void select(state.place) : void start().catch(broken)));
 $("clear").addEventListener("click", () => {
   state.filter = { ...NO_FILTER };
   render();
+  $("filters-title").focus({ preventScroll: true }); // 按鈕收起來了，焦點留在篩選這一區
 });
 $("zoom-in").addEventListener("click", () => map.zoom(1.6));
 $("zoom-out").addEventListener("click", () => map.zoom(1 / 1.6));
-$("home").addEventListener("click", () => map.showSchool());
-start().catch(fail);
+$("home").addEventListener("click", () => map.showScene());
+start().catch(broken);

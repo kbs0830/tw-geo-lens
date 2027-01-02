@@ -4,6 +4,9 @@ const EARTH_M = 2 * Math.PI * 6_378_137;
 /** 一個世界幾像素的上下限：全台放得進手機，到看得出一條巷子。 */
 const MIN_SCALE = 2 ** 14;
 const MAX_SCALE = 2 ** 27;
+/** 台灣一帶：畫面中心與自選位置都不離開這個範圍。 */
+const RANGE = { west: 117.5, east: 123, south: 21, north: 27 };
+export const inRange = (lon: number, lat: number): boolean => lon >= RANGE.west && lon <= RANGE.east && lat >= RANGE.south && lat <= RANGE.north;
 
 export const worldX = (lon: number): number => lon / 360 + 0.5;
 export const worldY = (lat: number): number => {
@@ -28,15 +31,20 @@ export class View {
     return [(px - this.width / 2) / this.scale + this.x, (py - this.height / 2) / this.scale + this.y];
   }
 
+  /** 畫面上某點的經緯度。 */
+  toLonLat(px: number, py: number): [lon: number, lat: number] {
+    const [x, y] = this.toWorld(px, py);
+    return [(x - 0.5) * 360, latitude(y)];
+  }
+
   /** 畫面中心的緯度上，一公尺幾像素。 */
   pixelsPerMetre(): number {
     return this.scale / (EARTH_M * Math.cos((latitude(this.y) * Math.PI) / 180));
   }
 
-  /** 中心不離開台灣一帶（經度 117.5–123、緯度 21–27）。 */
   #clamp(): void {
-    this.x = Math.min(worldX(123), Math.max(worldX(117.5), this.x));
-    this.y = Math.min(worldY(21), Math.max(worldY(27), this.y));
+    this.x = Math.min(worldX(RANGE.east), Math.max(worldX(RANGE.west), this.x));
+    this.y = Math.min(worldY(RANGE.south), Math.max(worldY(RANGE.north), this.y));
   }
 
   panBy(dx: number, dy: number): void {

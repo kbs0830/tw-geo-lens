@@ -175,13 +175,16 @@ const KEEP = 96;
 export class BoundaryBasemap implements Basemap {
   changed: () => void = () => {};
   #url: string;
+  #title: (name: string) => string;
   #root: Promise<{ entries: Entry[]; data: number; leaves: number }> | null = null;
   /** null 表示載入中或那格沒有圖磚（海面）。 */
   #tiles = new Map<number, Tile | null>();
   #labels = new Map<string, { x: number; y: number; width: number }>();
 
-  constructor(url: string) {
+  /** `title`：地名要顯示成什麼，例如英文縣市名。 */
+  constructor(url: string, title: (name: string) => string) {
     this.#url = url;
+    this.#title = title;
   }
 
   async #open() {
@@ -275,9 +278,10 @@ export class BoundaryBasemap implements Basemap {
     ctx.lineWidth = 3;
     ctx.strokeStyle = halo;
     ctx.fillStyle = ink;
-    for (const [name, p] of this.#labels) {
+    for (const [key, p] of this.#labels) {
+      const name = this.#title(key);
       // 比字還窄的區域不標，免得疊在一起。
-      if (p.width < name.length * 12) continue;
+      if (p.width < ctx.measureText(name).width) continue;
       ctx.strokeText(name, p.x, p.y);
       ctx.fillText(name, p.x, p.y);
     }
