@@ -27,3 +27,55 @@ jobs:
       - run: python3 -m venv .venv && .venv/bin/pip install --disable-pip-version-check numpy==2.5.5
       # 合成來源端對端：跑兩次比雜湊、查 schema、剪枝查詢對照全表掃描、瀏覽器端分析對照暴力法
       - run: .venv/bin/python -m unittest discover -s tests -v
+
+  # 相依套件的授權、漏洞與來源，以及 wasm 那個 crate 的 CycloneDX 清單。
+  supply-chain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown
+      - run: cargo install --locked cargo-deny@0.22.3 cargo-cyclonedx@0.5.10
+      - run: cargo deny --locked check
+      - run: |
+          cargo cyclonedx --manifest-path crates/query/Cargo.toml --target wasm32-unknown-unknown \
+            --format json --spec-version 1.5 --override-filename sbom.cdx
+          jq --exit-status '.bomFormat == "CycloneDX" and (.components | length > 0)' crates/query/sbom.cdx.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom
+          path: crates/query/sbom.cdx.json
+          if-no-files-found: error
+
+  # runner 內建的 Chrome。倉庫沒有事故資料，用合成資料；只對真資料有意義的斷言會印出略過。
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GEO_DATA: data/out/synthetic/build/dist
+      # runner 沒有顯示卡：顯示卡失效的兩項在沒有 WebGPU 時列為略過。
+      GEO_ALLOW_NO_WEBGPU: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown
+      - run: cargo build --release --locked --target wasm32-unknown-unknown -p tw-geo-query --lib
+      - run: python3 -m venv .venv && .venv/bin/pip install --disable-pip-version-check numpy==2.5.5
+      - run: .venv/bin/python tests/synthetic_site.py
+      - run: node web/build.mjs target/wasm32-unknown-unknown/release/tw_geo_query.wasm
+      - run: npm ci --prefix web/e2e --ignore-scripts --no-audit --no-fund
+      # 版面是用中文量的，runner 沒有中文字型。
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+      - run: |
+          google-chrome --version
+          modules="$PWD/web/e2e/node_modules"
+          node web/tests/e2e.mjs "$modules/playwright-core"
+          node web/tests/a11y.mjs "$modules/playwright-core" "$modules/@axe-core/playwright"
+          node web/tests/cross-origin.mjs "$modules/playwright-core" target/wasm32-unknown-unknown/release/tw_geo_query.wasm

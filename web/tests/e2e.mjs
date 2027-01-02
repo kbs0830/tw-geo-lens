@@ -31,7 +31,9 @@ async function open(width, height, { path = "/", route, init, allowed = [] } = {
   return {
     page,
     done: async () => {
-      assert.deepEqual(problems.filter((p) => !allowed.some((a) => p.includes(a))), []);
+      // 沒有顯示卡時 Chrome 自己會印這句提醒（頁面改用 Canvas 2D）。
+      const noise = !webgpu && process.env.GEO_ALLOW_NO_WEBGPU === "1" ? [...allowed, "No available adapters"] : allowed;
+      assert.deepEqual(problems.filter((p) => !noise.some((a) => p.includes(a))), []);
       await page.close();
     },
   };
