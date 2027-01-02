@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="{{lang}}" data-source="./data/">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'">
+<title>{{title}}｜{{site}}</title>
+<meta name="description" content="{{description}}">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<link rel="modulepreload" href="app.js">
+</head>
+<body>
+<a class="skip" href="#result">{{skip}}</a>
+<header class="bar wrap">
+  <p class="site">{{site}}</p>
+  <div class="search">
+    <label for="school">{{search}}</label>
+    <input id="school" type="text" role="combobox" autocomplete="off" spellcheck="false" enterkeyhint="search"
+      aria-expanded="false" aria-controls="options" aria-autocomplete="list" placeholder="{{hint}}">
+    <ul id="options" role="listbox" aria-label="{{search}}" hidden></ul>
+    <p id="search-status" class="quiet" role="status"></p>
+  </div>
+</header>
+<noscript><p class="wrap">{{noscript}}</p></noscript>
+
+<main id="result" class="wrap" tabindex="-1" aria-busy="true">
+  <section class="answer" aria-labelledby="name">
+    <h1 id="name"></h1>
+    <p id="answer" class="lead"></p>
+    <p id="commute"></p>
+    <dl id="figures" class="figures"></dl>
+    <p id="caution" class="caution"></p>
+    <p id="few" class="caution" hidden></p>
+    <p id="problem" role="alert" hidden><span></span> <button type="button" id="retry"></button></p>
+  </section>
+
+  <section class="map" aria-labelledby="map-title">
+    <h2 id="map-title" class="hidden">{{map}}</h2>
+    <div id="map" tabindex="0" role="application" aria-describedby="map-hint"></div>
+    <div class="tools">
+      <button type="button" id="zoom-in" aria-label="{{zoomIn}}">＋</button>
+      <button type="button" id="zoom-out" aria-label="{{zoomOut}}">－</button>
+      <button type="button" id="home">{{home}}</button>
+      <button type="button" id="taiwan"></button>
+    </div>
+    <p id="map-hint" class="quiet">{{mapHint}}</p>
+    <p id="drawn" class="quiet" role="status"></p>
+  </section>
+
+  <section class="filters" aria-labelledby="filters-title">
+    <div class="head">
+      <h2 id="filters-title">{{filters}}</h2>
+      <p class="quiet">{{filtersHint}}</p>
+    </div>
+    <div class="facets">
+      <fieldset data-facet="slots"><legend>{{slots}}</legend></fieldset>
+      <fieldset data-facet="parties"><legend>{{parties}}</legend><p class="quiet">{{partiesHint}}</p></fieldset>
+      <fieldset data-facet="kinds"><legend>{{kinds}}</legend></fieldset>
+      <fieldset data-facet="years"><legend>{{years}}</legend></fieldset>
+    </div>
+  </section>
+
+  <section class="trend" aria-labelledby="trend-title">
+    <div class="head">
+      <h2 id="trend-title">{{trend}}</h2>
+      <p id="peak" class="quiet"></p>
+    </div>
+    <svg id="months" viewBox="0 0 96 40" preserveAspectRatio="none" aria-hidden="true"></svg>
+    <ol id="axis" class="axis" aria-hidden="true"></ol>
+    <details><summary>{{table}}</summary><div class="scroll" tabindex="0" role="region" aria-labelledby="trend-title"><table id="table"></table></div></details>
+  </section>
+
+  <section class="places" aria-labelledby="cells-title">
+    <div class="head">
+      <h2 id="cells-title">{{cells}}</h2>
+      <p class="quiet">{{cellsHint}}</p>
+    </div>
+    <p id="cells-empty" hidden></p>
+    <ol id="cells"></ol>
+  </section>
+
+  <section class="export" aria-labelledby="export-title">
+    <div class="head">
+      <h2 id="export-title">{{export}}</h2>
+      <p id="export-count" class="quiet"></p>
+    </div>
+    <div class="buttons">
+      <button type="button" id="csv">{{csv}}</button>
+      <button type="button" id="geojson">{{geojson}}</button>
+      <button type="button" id="card">{{card}}</button>
+    </div>
+    <p id="export-status" class="quiet" role="status"></p>
+  </section>
+
+  <section class="about" aria-labelledby="about-title">
+    <h2 id="about-title">{{about}}</h2>
+    <ul id="limits"></ul>
+    <p id="traffic"></p>
+    <details><summary>{{sources}}</summary><ul id="sources"></ul></details>
+  </section>
+</main>
+
+<div id="bar" class="floating" hidden>
+  <p id="bar-text" role="status"></p>
+  <button type="button" id="clear">{{clear}}</button>
+</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
