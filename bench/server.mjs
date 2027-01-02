@@ -1,19 +1,35 @@
 // 只綁 127.0.0.1 的靜態伺服器，支援單一 Range，可加固定延遲模擬網路往返。
 import { createReadStream, readFileSync, statSync } from "node:fs";
 import { createServer } from "node:http";
+import { extname } from "node:path";
 import { gzipSync } from "node:zlib";
 
-export async function serve(files) {
-  const stats = { requests: 0, bytes: 0 };
+const TYPES = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".json": "application/json",
+  ".txt": "text/plain; charset=utf-8",
+  ".geojson": "application/geo+json",
+};
+
+/** `preflight`：OPTIONS 要回的標頭（跨來源測試用）；不給就回 405。 */
+export async function serve(files, { port = 0, headers: extra = {}, preflight = null } = {}) {
+  const stats = { requests: 0, bytes: 0, preflights: 0 };
   let delayMs = 0;
   const zipped = new Map(); // wasm 照一般靜態主機的做法用 gzip 傳
   const server = createServer((req, res) => {
     const path = files.get(new URL(req.url, "http://localhost").pathname);
+    if (req.method === "OPTIONS") {
+      stats.preflights += 1;
+      return res.writeHead(preflight ? 204 : 405, preflight ?? {}).end();
+    }
     if (!path) return res.writeHead(404).end();
     if (path.endsWith(".wasm")) {
       if (!zipped.has(path)) zipped.set(path, gzipSync(readFileSync(path), { level: 9 }));
       const body = zipped.get(path);
-      const reply = () => res.writeHead(200, { "content-type": "application/wasm", "content-encoding": "gzip", "content-length": body.length, "cache-control": "no-store" }).end(body);
+      const reply = () => res.writeHead(200, { "content-type": "application/wasm", "content-encoding": "gzip", "content-length": body.length, "cache-control": "no-store", ...extra }).end(body);
       return delayMs ? setTimeout(reply, delayMs) : reply();
     }
     const size = statSync(path).size;
@@ -27,8 +43,8 @@ export async function serve(files) {
         if (range[2] !== "") end = Number(range[2]);
       }
     }
-    const type = path.endsWith(".html") ? "text/html; charset=utf-8" : "application/octet-stream";
-    const headers = { "content-type": type, "content-length": end - start + 1, "accept-ranges": "bytes", "cache-control": "no-store" };
+    const type = TYPES[extname(path)] ?? "application/octet-stream";
+    const headers = { "content-type": type, "content-length": end - start + 1, "accept-ranges": "bytes", "cache-control": "no-store", ...extra };
     if (range) headers["content-range"] = `bytes ${start}-${end}/${size}`;
     const send = () => {
       stats.requests += 1;
@@ -39,7 +55,7 @@ export async function serve(files) {
     if (delayMs) setTimeout(send, delayMs);
     else send();
   });
-  await new Promise((ready) => server.listen(0, "127.0.0.1", ready));
+  await new Promise((ready) => server.listen(port, "127.0.0.1", ready));
   return {
     url: `http://127.0.0.1:${server.address().port}`,
     stats,

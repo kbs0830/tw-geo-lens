@@ -1,35 +1,74 @@
-# TW Geo Lens · 全台開放空間資料零後端瀏覽器分析台
+# TW Geo Lens · 學校 500 公尺內的交通事故
 
-> **Zero-backend cloud-native Taiwan open geospatial workbench (PMTiles + GeoParquet + WebGPU).**
->
-> 採用 2027 雲端原生空間格式（PMTiles＋GeoParquet HTTP Range）與 WebGPU 渲染，讓一般民眾、記者與研究員免寫程式、零後端伺服器即可在瀏覽器即時交叉篩選全台百萬筆開放空間資料。
+繁體中文 · [English](README.en.md)
 
-- **License**: MIT
-- **Target Stack (2027 Standards)**: PMTiles · GeoParquet · Rust/Python ETL · WebGPU (Deck.gl / MapLibre) · TypeScript · Static Hosting ($0 backend)
-- **Author**: [@kbs0830](https://github.com/kbs0830) · [kbs0830.com](https://kbs0830.com)
+打校名、車站或座標，看周邊 500 公尺內 2018–2025 年的傷亡交通事故：件數、死傷、上放學時段、當事者、集中位置，可以匯出 CSV、GeoJSON 和圖卡。
+查詢在你的瀏覽器裡算，主機只放靜態檔。**還沒有上線**，目前只能在自己的電腦上跑。
 
-## Status / 目前進度
+> **件數多不等於比較危險，也不能拿來替學校排名。** 這裡沒有人流和車流量，算不出風險。
 
-**Phase 0 only: there is no usable app yet.** 目前只有資料盤點與查詢原型，還沒有網頁工具。
+![高雄市三民區愛國國小周邊 500 公尺：左邊是件數與死傷，右邊是事故點位與行政界線](docs/images/desktop-zh.png)
 
-- Merged eight years (2018–2025) of Taiwan police crash records into 2,958,502 points; sources, licenses and checksums are in [docs/DATA_AUDIT.md](docs/DATA_AUDIT.md).
-- A 500 m query around an elementary school, run in headless Chromium against a **local** server (1,024 rows per group, compact index): median 215 ms on a simulated 20 Mbps / 50 ms link, 88% under the 300 ms target, every query under 500 KB, no missed points. This excludes the one-time 237 KB WebAssembly download. Real networks, CDNs and phones have not been measured.
-- 八年 2,958,502 個事故點；國小周邊 500 公尺的第一次查詢全部低於 500 KB、漏點 0，模擬 20 Mbps 時 88% 在 300 毫秒內（不含一次性的程式下載）。真實網路與手機還沒測。
+<img src="docs/images/mobile-zh.png" width="300" alt="手機寬度的同一頁">
 
-## Planned / 規劃中的功能
+*本機頁面、真資料、Chrome 截圖。資料來源見下方。*
 
-- **Cloud-Native Geospatial ($0 Backend)** — Converts heavy Taiwan government open geospatial datasets into **PMTiles** (single-file vector tiles) and **GeoParquet** (spatially sorted with Hilbert/Z-order curves for HTTP Range pruning), hosted purely on static object storage / CDN.
-- **3-Second Citizen Spatial Queries** — Draw a circle or pick any Taiwan elementary/junior high school, transit station, or road corridor to instantly cross-filter multi-year traffic crashes, pedestrian infrastructure, transit stops, and demographic layers right in the browser.
-- **Verifiable Open Data Provenance** — Ships with automated ETL pipelines, SHA-256 checksums, **MLCommons Croissant (`croissant.json`)**, and Frictionless `datapackage.json` so journalists and researchers can reproduce every chart and CSV export.
+## 在自己的電腦上跑
 
-## Roadmap / 開發藍圖
+需要 Rust（含 `wasm32-unknown-unknown`）、Python 3.12 以上和 numpy、Node 24 以上。網頁本身沒有第三方套件。
 
-See [GitHub Issues](https://github.com/kbs0830/tw-geo-lens/issues) for phased milestones:
-1. Phase 0: Taiwan open geospatial dataset audit (license, coordinate integrity, row counts) & HTTP Range byte-transfer benchmark (PMTiles + Hilbert-sorted GeoParquet)
-2. Reproducible ETL Pipeline: Automated converter to PMTiles + Hilbert GeoParquet + `croissant.json` + SHA-256 provenance
-3. WebGPU Interactive Workbench: MapLibre + Deck.gl WebGPU million-point cross-filtering, school-zone 500m safety audit & instant CSV/GeoJSON/PNG card export
-4. 2027 Standards & Civic Launch: Bilingual `zh-TW`/`en`, WebMCP read-only spatial query, WCAG 2.2 AA & `forced-colors`
+只想看畫面（合成資料，不是真的事故）：
 
-## License
+```sh
+python3 tests/synthetic_site.py
+cargo build --release --locked --target wasm32-unknown-unknown -p tw-geo-query --lib
+node web/build.mjs target/wasm32-unknown-unknown/release/tw_geo_query.wasm
+node web/serve.mjs data/out/synthetic/build/dist        # 印出網址
+```
 
-Released under the [MIT License](LICENSE).
+用真資料：照 [pipeline/sources.json](pipeline/sources.json) 自己下載來源檔（本倉庫不附、指令也不會幫你下載），然後
+
+```sh
+python3 scripts/build.py --raw data/raw --accidents <放 y107/a107.zip … y114/a114.zip 的資料夾>
+cargo build --release --locked --target wasm32-unknown-unknown -p tw-geo-query --lib
+node web/build.mjs target/wasm32-unknown-unknown/release/tw_geo_query.wasm
+node web/serve.mjs
+```
+
+產物在 `data/out/build/dist/`：事故 GeoParquet 與索引、全台點位、學校、車站、行政界線 PMTiles，以及 `provenance.json`、`croissant.json`、`datapackage.json`。
+清單有記 SHA-256，來源檔對不上就停；剪枝查詢和全表掃描不同也會停。
+
+## 資料來源與授權
+
+| 資料 | 來源 |
+|---|---|
+| 傷亡道路交通事故 107–114 年（2018–2025） | 內政部警政署 |
+| 學校範圍圖、高鐵／臺鐵／捷運車站、縣市／鄉鎮／村里界 | 內政部國土測繪中心 |
+
+全部依[政府資料開放授權條款－第1版](https://data.gov.tw/license)使用，必須顯名；頁面和匯出檔都帶顯名文字，完整清單與雜湊在 `provenance.json`，盤點紀錄在 [docs/DATA_AUDIT.md](docs/DATA_AUDIT.md)。
+程式是 [MIT](LICENSE)。
+
+## 限制
+
+- 只有傷亡事故（A1、A2），沒有只有財損的。死亡只算當場或 24 小時內。
+- 圓心是校園範圍的代表點，不是校門；距離是直線。
+- 座標是警方登記的，填錯的沒有逐筆修正；來源沒公告大地基準，當作 WGS84。
+- 街道底圖還沒做，目前只畫行政界線。公車站沒有資料。
+- 只在一台桌機的 Chrome 測過。**沒有測過**手機實機、Safari、Firefox、螢幕報讀器。
+- 還沒有部署到任何主機。
+
+## 無障礙與安全
+
+- 中英文介面、320 px 不橫向捲動、可以只用鍵盤操作；不看地圖也讀得到件數、死傷、篩選結果、每月件數和集中位置。
+- axe（WCAG 2.2 AA）自動檢查沒有違規；高對比模式用 Chrome 模擬看過。
+- 嚴格 CSP（沒有行內程式與樣式、沒有外部來源）、COOP、COEP、CORP；Trusted Types 是**強制**的（`require-trusted-types-for 'script'`）。
+
+## 文件
+
+| 文件 | 內容 |
+|---|---|
+| [docs/ANALYSIS.md](docs/ANALYSIS.md) | 算法、比對、實測數字、測試、CI、WebMCP 評估 |
+| [docs/DEPLOY.md](docs/DEPLOY.md) | 靜態部署、各家限制、資料放別的網域 |
+| [docs/DATA_AUDIT.md](docs/DATA_AUDIT.md) | 資料盤點、授權、清理紀錄 |
+
+規劃中的工作在 [GitHub Issues](https://github.com/kbs0830/tw-geo-lens/issues)。

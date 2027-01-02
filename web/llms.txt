@@ -1,0 +1,24 @@
+# TW Geo Lens
+
+> Traffic crashes within 500 m of a school, a station or any point in Taiwan, 2018–2025, computed in the browser from static files. No server side, no accounts. The interface is in Traditional Chinese (/) and English (/en/).
+
+What the page shows: the number of crashes with casualties, deaths within 24 hours, injuries, crashes involving pedestrians and bicycles, school commute hours, filters (time of day, road users, crash type, year), monthly counts, the 50 m squares with the most crashes, and export to CSV, GeoJSON and a PNG card.
+
+Limits that matter when quoting it:
+
+- More crashes does not mean more dangerous. There is no traffic or footfall denominator, so the numbers must not be used to rank schools.
+- One row is one crash with casualties (police class A1 or A2). Crashes with property damage only are not in the data. The death count covers deaths at the scene or within 24 hours.
+- The centre of a school is a representative point of the campus polygon, not the gate. Distance is a straight line.
+- Coordinates are the ones recorded by the police and are not corrected. The source does not state its geodetic datum; WGS84 is assumed.
+- The street basemap is not there yet: only administrative boundaries are drawn.
+
+Data: National Police Agency crash records and government map layers under the Open Government Data License, Taiwan (OGDL-Taiwan-1.0). The page lists the required attribution, and exported files carry it.
+
+Each place can be linked as `#at=longitude,latitude` (school or station) or `#point=longitude,latitude`.
+
+## Documentation
+
+- [Source and README](https://github.com/kbs0830/tw-geo-lens)
+- [Method, checks and measurements (Chinese)](https://github.com/kbs0830/tw-geo-lens/blob/main/docs/ANALYSIS.md)
+- [Data sources and licenses (Chinese)](https://github.com/kbs0830/tw-geo-lens/blob/main/docs/DATA_AUDIT.md)
+- [Deployment (Chinese)](https://github.com/kbs0830/tw-geo-lens/blob/main/docs/DEPLOY.md)

@@ -29,7 +29,9 @@ EVENT = np.dtype([("lon", "<f8"), ("lat", "<f8"), ("date", "<i4"), ("time", "<i4
 def read_layer(path: Path) -> dict:
     """回傳 prj、屬性列與幾何（點是 (x, y)，面是環的清單）。"""
     with zipfile.ZipFile(path) as z:
-        names = {n.rsplit(".", 1)[-1].lower(): n for n in z.namelist() if not n.endswith(".xml")}
+        # 一個 zip 可能附第二個小圖層（鄉鎮、村里界附的三和村補充圖），只讀 .shp 最大的那個。
+        stem = max((i for i in z.infolist() if i.filename.lower().endswith(".shp")), key=lambda i: i.file_size).filename[:-4]
+        names = {n.rsplit(".", 1)[1].lower(): n for n in z.namelist() if n.rsplit(".", 1)[0] == stem}
         prj = z.read(names["prj"]).decode("utf-8", "replace")
         encoding = z.read(names["cpg"]).decode().strip()
         shp, shx, dbf = (z.read(names[k]) for k in ("shp", "shx", "dbf"))
@@ -64,15 +66,15 @@ def read_layer(path: Path) -> dict:
     return {"prj": prj, "rows": rows, "shapes": shapes}
 
 
-def to_lonlat(points, tool: str) -> np.ndarray:
+def to_lonlat(points, tool: str, zone: int = 121) -> np.ndarray:
     text = "".join(f"{x!r} {y!r}\n" for x, y in points)
-    done = subprocess.run([tool], input=text, capture_output=True, text=True, check=True)
+    done = subprocess.run([tool, str(zone)], input=text, capture_output=True, text=True, check=True)
     return np.array([line.split() for line in done.stdout.splitlines()], dtype=float)
 
 
-def require_tm2_121(layer: dict) -> None:
+def require_tm2(layer: dict, zone: int = 121) -> None:
     prj = layer["prj"]
-    for key, value in (("central_meridian", 121.0), ("false_easting", 250000.0), ("scale_factor", 0.9999)):
+    for key, value in (("central_meridian", float(zone)), ("false_easting", 250000.0), ("scale_factor", 0.9999)):
         m = re.search(rf'PARAMETER\["{key}",([\d.]+)\]', prj, re.I)
         assert m and float(m[1]) == value, prj
 
@@ -198,7 +200,7 @@ def main() -> None:
     stations = {}
     for key, path in (("高鐵", "hsr/hsr_1101208.zip"), ("臺鐵", "tra/tra.zip"), ("捷運", "metro/metro.zip")):
         layer = read_layer(raw / path)
-        require_tm2_121(layer)
+        require_tm2(layer)
         lonlat = to_lonlat(layer["shapes"], tool)
         ok = inside(lonlat[:, 0], lonlat[:, 1], all_edges)
         stations[key] = {
@@ -214,7 +216,7 @@ def main() -> None:
 
     # 學校
     schools = read_layer(raw / "schools-121" / "schools_121_1151110.zip")
-    require_tm2_121(schools)
+    require_tm2(schools)
     points = to_lonlat([representative(s) for s in schools["shapes"]], tool)
     where = county_of(points)
     text = (raw / "elementary-115" / "e1_new.csv").read_text(encoding="utf-8-sig")
