@@ -157,6 +157,42 @@ await step("標頭和 web/_headers 一致，沒有要求定位", async () => {
   assert.ok(sources.every((code) => !/geolocation/.test(code)));
 });
 
+// 不看地圖、不用滑鼠：搜尋、件數、死傷、篩選、每月、集中位置都要讀得到文字。
+for (const [language, t, path] of [["zh", zh, "/"], ["en", en, "/en/"]]) {
+  await step(`${language} 只用鍵盤讀到完整結果`, async () => {
+    const { page, done } = await open(1440, 900, { path });
+    await settled(page);
+    await page.locator("#school").focus();
+    await page.keyboard.type(places.school[0]);
+    await page.keyboard.press("Enter");
+    await page.waitForFunction((v) => document.querySelector("#name").textContent === v, places.school[1]);
+    await settled(page);
+    const all = await number(page, "#answer strong");
+    assert.equal(await page.locator("#figures dd").count(), 4);
+    // 用 Tab 走到「行人」，空白鍵切換。
+    const walker = page.locator("[data-facet=parties] button").first();
+    for (let i = 0; i < 40 && !(await walker.evaluate((e) => e === document.activeElement)); i += 1) await page.keyboard.press("Tab");
+    await page.keyboard.press("Space");
+    assert.equal(await walker.getAttribute("aria-pressed"), "true");
+    const count = await number(page, "#export-count");
+    assert.ok(count > 0 && count < all);
+    // 篩選後的件數與死傷，和匯出檔逐列加總一致。
+    const rows = (await download(page, "#csv")).data.toString("utf8").trimEnd().split("\r\n").filter((l) => !/^\uFEFF?#/.test(l)).slice(1).map((l) => l.split(","));
+    const total = (k) => rows.reduce((sum, row) => sum + Number(row[k]), 0);
+    assert.equal(rows.length, count);
+    assert.equal(await page.locator("#bar-text").innerText(), `${t.filtered(count, all)}${t.gap}${t.casualties(total(3), total(4))}`);
+    await page.locator("summary").first().focus();
+    await page.keyboard.press("Enter");
+    const monthly = (await page.locator("#table tbody td").allInnerTexts()).reduce((sum, v) => sum + Number(v.replaceAll(",", "")), 0);
+    assert.equal(monthly, count);
+    // 集中位置是文字清單；少於門檻時要說原因。
+    const cells = await page.locator("#cells li").allInnerTexts();
+    if (cells.length) assert.ok(cells.every((line) => /\d/.test(line)));
+    else assert.ok((await page.locator("#cells-empty").innerText()).length > 0);
+    await done();
+  });
+}
+
 await step("切換語言：圓心與篩選都留著", async () => {
   const { page, done } = await open(1440, 900);
   await settled(page);

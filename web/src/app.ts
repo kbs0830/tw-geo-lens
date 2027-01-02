@@ -255,7 +255,8 @@ function render(): void {
     button.setAttribute("aria-pressed", String(has(state.filter, o)));
   }
   $("bar").hidden = !active;
-  $("bar-text").textContent = active ? t.filtered(s.count, all.count) : "";
+  // 上面的死傷數字是全部的；篩選後的要寫在這裡，不然只剩匯出檔看得到。
+  $("bar-text").textContent = active ? `${t.filtered(s.count, all.count)}${t.gap}${t.casualties(s.dead, s.injured)}` : "";
 
   const top = Math.max(1, ...s.months);
   for (const [i, bar] of months.entries()) {
