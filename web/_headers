@@ -1,0 +1,11 @@
+# 靜態主機（Cloudflare Pages、Netlify）讀這個格式的回應標頭。web/serve.mjs 讀同一份；
+# web/build.mjs 把內容安全政策也寫進頁面的 <meta>，主機不能設標頭時仍有保護。
+# 資料若放在別的網域，connect-src 要加上那個網域，那邊也要回 CORP 與 CORS 標頭。
+/*
+  Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types 'none'
+  Cross-Origin-Embedder-Policy: require-corp
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Resource-Policy: same-origin
+  Permissions-Policy: camera=(), geolocation=(), microphone=(), payment=(), usb=()
+  Referrer-Policy: no-referrer
+  X-Content-Type-Options: nosniff
