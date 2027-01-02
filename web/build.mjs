@@ -29,5 +29,5 @@ for (const [file, strings, root] of [["index.html", zh, "./"], ["en/index.html",
   });
   writeFileSync(join(out, file), html);
 }
-for (const file of ["style.css", "icon.svg", "_headers"]) copyFileSync(join(here, file), join(out, file));
+for (const file of ["style.css", "icon.svg", "llms.txt", "_headers"]) copyFileSync(join(here, file), join(out, file));
 copyFileSync(resolve(wasm), join(out, "query.wasm"));

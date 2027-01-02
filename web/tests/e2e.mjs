@@ -147,7 +147,7 @@ for (const [language, t, path, width, height] of [["zh", zh, "/", 390, 844], ["z
 }
 
 await step("標頭和 web/_headers 一致，沒有要求定位", async () => {
-  for (const path of ["/", "/en/", "/app.js", "/query.wasm", "/data/provenance.json"]) {
+  for (const path of ["/", "/en/", "/app.js", "/query.wasm", "/llms.txt", "/data/provenance.json"]) {
     const res = await fetch(server.url + path);
     assert.equal(res.status, 200);
     for (const [name, value] of Object.entries(siteHeaders())) assert.equal(res.headers.get(name), value, `${path} ${name}`);
