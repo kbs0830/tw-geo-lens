@@ -10,7 +10,8 @@
 
 ## Status / 目前進度
 
-**There is no usable app yet.** 目前有資料盤點、查詢原型與資料管線，還沒有網頁工具。
+**Not deployed yet.** A local web page (Chinese only) works: pick a school, see crashes within 500 m, filter and export. There is no street basemap. Details and measurements: [docs/ANALYSIS.md](docs/ANALYSIS.md).
+**還沒有上線。** 本機網頁已可用：選學校、看 500 公尺內的事故、交叉篩選、匯出；還沒有街道底圖。做法與實測在 [docs/ANALYSIS.md](docs/ANALYSIS.md)。
 
 - Merged eight years (2018–2025) of Taiwan police crash records into 2,958,502 points; sources, licenses and checksums are in [docs/DATA_AUDIT.md](docs/DATA_AUDIT.md).
 - A 500 m query around an elementary school, run in headless Chromium against a **local** server (1,024 rows per group, compact index): median 215 ms on a simulated 20 Mbps / 50 ms link, 88% under the 300 ms target, every query under 500 KB, no missed points. This excludes the one-time 237 KB WebAssembly download. Real networks, CDNs and phones have not been measured.
@@ -30,6 +31,7 @@ Needs Rust (stable, edition 2024), Python 3.12+ and numpy. Output in `data/out/b
 | File | Content |
 |---|---|
 | `accidents-1024.parquet`, `.idx` | accident points, Hilbert-sorted GeoParquet (GZIP, 1,024 rows per group) and compact index |
+| `accidents-overview.bin` | all accident positions on a grid of about 8 m, for drawing the whole country only |
 | `schools.geojson` | one representative point per polygon of the zone-121 and zone-119 school maps |
 | `stations.geojson` | HSR, TRA and metro station records, metro exits flagged |
 | `taiwan-admin.pmtiles` | boundaries: layer `counties` (zoom 4–12), `towns` (7–12), `villages` (10–12) |
@@ -41,7 +43,7 @@ Needs Rust (stable, edition 2024), Python 3.12+ and numpy. Output in `data/out/b
 - `datePublished` in `croissant.json` is a fixed value in the manifest. The download date of the accident ZIPs was not recorded, so it is `null`.
 - Each ring is simplified on its own, so shared borders may show slivers at low zoom.
 - `croissant.json`, `datapackage.json` and the PMTiles file are checked by this repository's tests only; `mlcroissant`, `frictionless` and `pmtiles verify` have not been run.
-- **The PMTiles file has not been rendered in MapLibre yet**, and the point files have not been drawn on a map.
+- **The PMTiles file has not been rendered in MapLibre yet**; this repository's own small reader (`web/src/basemap.ts`) draws it.
 - Hosting templates (not deployed): [docs/DEPLOY.md](docs/DEPLOY.md).
 - Tests: `python3 -m unittest discover -s tests` (synthetic inputs under 50 KB).
 
