@@ -11,8 +11,9 @@ from pathlib import Path
 import numpy as np
 
 sys.stdout.reconfigure(encoding="utf-8")
-EVENT = np.dtype([("lon", "<f8"), ("lat", "<f8"), ("date", "<i4"), ("time", "<i4"), ("cls", "<i4"), ("dead", "<i4"), ("inj", "<i4")])
-R = 6_371_008.8
+EVENT = np.dtype([("lon", "<f8"), ("lat", "<f8"), ("date", "<i4"), ("time", "<i4"), ("cls", "<i4"), ("dead", "<i4"), ("inj", "<i4"),
+                  ("kind", "<i4"), ("parties", "<i4")])  # fmt: skip
+A, E2 = 6_378_137.0, 0.00669438002290  # GRS80
 
 
 def main() -> None:
@@ -25,15 +26,17 @@ def main() -> None:
 
     def brute(lon: float, lat: float, radius: float = 500.0):
         if (lon, lat) not in cache:
-            # 緯度窗比半徑寬很多，只為了少算；真正的判斷是下面的球面距離。
+            # 緯度窗比半徑寬很多，只為了少算；真正的判斷是下面的橢球面近似距離。
             lo, hi = np.searchsorted(events["lat"], [lat - 0.02, lat + 0.02])
             e = events[lo:hi]
-            p1, p2 = np.radians(lat), np.radians(e["lat"])
-            a = np.sin((p2 - p1) / 2) ** 2 + np.cos(p1) * np.cos(p2) * np.sin(np.radians(e["lon"] - lon) / 2) ** 2
-            hit = e[2 * R * np.arcsin(np.sqrt(a)) <= radius]
+            middle = np.radians((e["lat"] + lat) / 2)
+            w = 1 - E2 * np.sin(middle) ** 2
+            north = np.radians(e["lat"] - lat) * A * (1 - E2) / w**1.5
+            east = np.radians(e["lon"] - lon) * A / np.sqrt(w) * np.cos(middle)
+            hit = e[np.hypot(north, east) <= radius]
             # 和 JS 的 Math.round／Rust 的 round 一樣，正數四捨五入。
             total = np.floor(hit["lon"] * 1e6 + 0.5).sum() + np.floor(hit["lat"] * 1e6 + 0.5).sum()
-            total += sum(int(hit[f].sum(dtype=np.int64)) for f in ("date", "time", "cls", "dead", "inj"))
+            total += sum(int(hit[f].sum(dtype=np.int64)) for f in ("date", "time", "cls", "dead", "inj", "kind", "parties"))
             cache[(lon, lat)] = (len(hit), float(total))
         return cache[(lon, lat)]
 
