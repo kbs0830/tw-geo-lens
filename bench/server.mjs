@@ -37,10 +37,11 @@ export async function serve(files, { port = 0, headers: extra = {}, preflight = 
     let end = size - 1;
     const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? "");
     if (range) {
-      if (range[1] === "") start = size - Number(range[2]);
+      if (range[1] === "") start = Math.max(0, size - Number(range[2]));
       else {
         start = Number(range[1]);
-        if (range[2] !== "") end = Number(range[2]);
+        // 要求超過檔尾時只給到檔尾，和一般靜態主機一樣；照抄會讓瀏覽器一直等不存在的資料。
+        if (range[2] !== "") end = Math.min(end, Number(range[2]));
       }
     }
     const type = TYPES[extname(path)] ?? "application/octet-stream";

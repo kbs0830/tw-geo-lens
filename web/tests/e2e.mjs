@@ -155,6 +155,10 @@ await step("標頭和 web/_headers 一致，沒有要求定位", async () => {
     for (const [name, value] of Object.entries(siteHeaders())) assert.equal(res.headers.get(name), value, `${path} ${name}`);
   }
   assert.equal((await fetch(`${server.url}/_headers`)).status, 404);
+  // 界線檔比頁面要的前 16 KiB 小時，也要馬上拿得到整份。
+  const head = await fetch(`${server.url}/data/taiwan-admin.pmtiles`, { headers: { range: "bytes=0-999999999" }, signal: AbortSignal.timeout(3000) });
+  const size = (await head.arrayBuffer()).byteLength;
+  assert.deepEqual([head.status, head.headers.get("content-range")], [206, `bytes 0-${size - 1}/${size}`]);
   const sources = await Promise.all(["app.js", "map.js"].map(async (f) => (await fetch(`${server.url}/${f}`)).text()));
   assert.ok(sources.every((code) => !/geolocation/.test(code)));
 });
