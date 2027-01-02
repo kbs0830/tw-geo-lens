@@ -1,5 +1,6 @@
-// 真 Chrome 跑主要流程。先備好 web/dist（web/build.mjs）與資料產物。
+// 真 Chrome 跑主要流程。先備好 web/dist（web/build.mjs）與資料產物（見 data.mjs）。
 //   node web/tests/e2e.mjs <playwright 套件資料夾> [截圖資料夾]
+// 沒有 WebGPU 的機器（CI）設 GEO_ALLOW_NO_WEBGPU=1：顯示卡失效的兩項會列為略過，否則算失敗。
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -8,10 +9,11 @@ import { siteHeaders } from "../headers.mjs";
 import { preview } from "../serve.mjs";
 import { en } from "../src/english.ts";
 import { zh } from "../src/strings.ts";
+import { dist, places, realOnly, skip, summary } from "./data.mjs";
 
 const [playwrightDir, shots] = process.argv.slice(2);
 const { chromium } = createRequire(import.meta.url)(resolve(playwrightDir));
-const server = await preview();
+const server = await preview(dist);
 const browser = await chromium.launch({ channel: "chrome" });
 const settled = (page) => page.waitForFunction(() => !document.querySelector("#result").hasAttribute("aria-busy"));
 const number = async (page, selector) => Number((await page.locator(selector).innerText()).replaceAll(/\D/g, ""));
@@ -38,6 +40,13 @@ async function download(page, button) {
   const [file] = await Promise.all([page.waitForEvent("download"), page.locator(button).click()]);
   return { name: file.suggestedFilename(), data: readFileSync(await file.path()) };
 }
+const webgpu = await (async () => {
+  const page = await browser.newPage();
+  await page.goto(server.url);
+  const found = await page.evaluate(async () => Boolean(await navigator.gpu?.requestAdapter()));
+  await page.close();
+  return found;
+})();
 const steps = [];
 const step = async (name, run) => {
   const started = performance.now();
@@ -62,11 +71,11 @@ for (const [language, t, path, width, height] of [["zh", zh, "/", 390, 844], ["z
     await page.keyboard.press("Tab");
     assert.equal(await page.evaluate(() => document.activeElement.id), "language");
     await page.keyboard.press("Tab");
-    await page.keyboard.type("愛國國小 三民");
+    await page.keyboard.type(places.school[0]);
     await page.waitForSelector("#options li");
     await shot(page, `${language}-${width}-2-搜尋`);
     await page.keyboard.press("Enter");
-    await page.waitForFunction(() => document.querySelector("#name").textContent === "高雄市三民區愛國國民小學");
+    await page.waitForFunction((v) => document.querySelector("#name").textContent === v, places.school[1]);
     await settled(page);
     const all = await number(page, "#answer strong");
 
@@ -87,7 +96,8 @@ for (const [language, t, path, width, height] of [["zh", zh, "/", 390, 844], ["z
     const body = text.trimEnd().split("\r\n").filter((l) => !/^\uFEFF?#/.test(l)).slice(1);
     assert.equal(body.length, count);
     assert.ok(body.every((l) => l.split(",")[1].startsWith("07:") && (l.includes(t.parties[0]) || l.includes(t.parties[3]))));
-    assert.ok(text.includes(t.caution) && text.includes(t.license("政府資料開放授權條款－第1版", "OGDL-Taiwan-1.0")) && text.includes("107–114年"));
+    assert.ok(text.includes(t.caution) && text.includes(t.license("政府資料開放授權條款－第1版", "OGDL-Taiwan-1.0")));
+    realOnly("匯出檔寫出警政署 107–114 年的顯名", () => assert.ok(text.includes("107–114年")));
     const geo = JSON.parse((await download(page, "#geojson")).data.toString("utf8"));
     assert.deepEqual([geo.features.length, geo.metadata.count], [count, count]);
     const card = (await download(page, "#card")).data;
@@ -129,7 +139,7 @@ for (const [language, t, path, width, height] of [["zh", zh, "/", 390, 844], ["z
     // 看得到的文字：英文頁除了校名、地名、來源與舉例以外沒有漢字。
     if (language === "en") {
       const text = await page.locator("body").innerText();
-      const han = text.split("\n").filter((l) => /\p{Script=Han}/u.test(l) && !/愛國國民小學|^中文$|TW Geo Lens/.test(l));
+      const han = text.split("\n").filter((l) => /\p{Script=Han}/u.test(l) && !l.includes(places.school[1]) && !/^中文$|TW Geo Lens/.test(l));
       assert.deepEqual(han, []);
     }
     await done();
@@ -150,9 +160,9 @@ await step("標頭和 web/_headers 一致，沒有要求定位", async () => {
 await step("切換語言：圓心與篩選都留著", async () => {
   const { page, done } = await open(1440, 900);
   await settled(page);
-  await page.locator("#school").fill("左營車站");
+  await page.locator("#school").fill(places.station[0]);
   await page.keyboard.press("Enter");
-  await page.waitForFunction(() => document.querySelector("#name").textContent.includes("左營"));
+  await page.waitForFunction((v) => document.querySelector("#name").textContent.includes(v), places.station[1]);
   await page.locator("[data-facet=parties] button").first().click();
   const before = [await page.locator("#name").innerText(), await number(page, "#export-count")];
   assert.ok((await page.locator("#answer").innerText()).startsWith("車站位置"));
@@ -161,7 +171,8 @@ await step("切換語言：圓心與篩選都留著", async () => {
   await settled(page);
   assert.deepEqual([await page.locator("#name").innerText(), await number(page, "#export-count")], before);
   assert.ok((await page.locator("#bar").innerText()).includes("after filtering"));
-  assert.ok((await download(page, "#csv")).data.toString("utf8").includes("高鐵車站"), "匯出檔要帶車站來源");
+  const csv = (await download(page, "#csv")).data.toString("utf8");
+  realOnly("匯出檔帶車站圖資的顯名", () => assert.ok(csv.includes("高鐵車站"), "匯出檔要帶車站來源"));
   await done();
 });
 
@@ -247,7 +258,11 @@ const painted = (page) => page.evaluate(() => {
   return canvas.getContext("2d")?.getImageData(0, 0, canvas.width, canvas.height).data.some((v, i) => i % 4 === 3 && v > 0) ?? null;
 });
 // 兩種失效：裝置被收掉、整個顯示卡行程當掉（會影響同一個瀏覽器的其他頁，所以另開一個）。
-await step("顯示卡裝置中途失效：自動換成 Canvas 2D，接著可以操作", async () => {
+const gpuStep = async (name, run) => {
+  if (!webgpu && process.env.GEO_ALLOW_NO_WEBGPU === "1") return skip(name, "這台沒有 WebGPU");
+  await step(name, run);
+};
+await gpuStep("顯示卡裝置中途失效：自動換成 Canvas 2D，接著可以操作", async () => {
   const { page, done } = await open(1440, 900, {
     allowed: ["getImageData"], // 測試自己讀畫布造成的提醒
     init: () => {
@@ -274,7 +289,7 @@ await step("顯示卡裝置中途失效：自動換成 Canvas 2D，接著可以�
   await shot(page, "1440-7-失效後");
   await done();
 });
-await step("顯示卡行程當掉：自動換成 Canvas 2D", async () => {
+await gpuStep("顯示卡行程當掉：自動換成 Canvas 2D", async () => {
   const other = await chromium.launch({ channel: "chrome" });
   const page = await other.newPage({ viewport: { width: 1440, height: 900 } });
   await page.goto(server.url);
@@ -326,10 +341,10 @@ await step("資料抓不到：說明原因，重試後恢復", async () => {
   assert.ok(count > 0);
   // 查過一次以後才斷線：不能留著上一所的數字。
   broken = true;
-  await page.locator("#school").fill("愛國國小 三民");
+  await page.locator("#school").fill(places.school[0]);
   await page.keyboard.press("Enter");
   await page.locator("#problem").waitFor();
-  assert.ok((await page.locator("#name").innerText()).includes("愛國") && (await page.locator("#answer").isHidden()) && (await page.locator("#csv").isHidden()));
+  assert.ok((await page.locator("#name").innerText()).includes(places.school[1]) && (await page.locator("#answer").isHidden()) && (await page.locator("#csv").isHidden()));
   await shot(page, "390-8-載入失敗");
   broken = false;
   await page.locator("#retry").click();
@@ -341,11 +356,11 @@ await step("資料抓不到：說明原因，重試後恢復", async () => {
 await step("快速連選兩所學校：畫面停在後選的那所", async () => {
   const { page, done } = await open(1440, 900);
   await settled(page);
-  for (const name of ["愛國國小 三民", "獅湖國小"]) {
+  for (const name of [places.school[0], places.second[0]]) {
     await page.locator("#school").fill(name);
     await page.keyboard.press("Enter");
   }
-  await page.waitForFunction(() => document.querySelector("#name").textContent.includes("獅湖"));
+  await page.waitForFunction((v) => document.querySelector("#name").textContent.includes(v), places.second[1]);
   const count = await page.locator("#answer strong").innerText();
   await page.reload();
   await settled(page);
@@ -356,7 +371,7 @@ await step("快速連選兩所學校：畫面停在後選的那所", async () =>
 await step("樣本少或沒有事故：說清楚，不排集中位置", async () => {
   const { page, done } = await open(390, 844);
   await settled(page);
-  for (const [query, answer, few] of [["多納國小", "3", true], ["桃源 寶山國小", "沒有", false]]) {
+  for (const [query, answer, few] of [[places.few, "3", true], [places.none, "沒有", false]]) {
     await page.locator("#school").fill(query);
     await page.keyboard.press("Enter");
     await page.waitForFunction((v) => document.querySelector("#answer strong").textContent === v, answer);
@@ -369,6 +384,7 @@ await step("樣本少或沒有事故：說清楚，不排集中位置", async ()
   await done();
 });
 
+summary();
 console.log(`全部通過：${steps.length} 項，Chrome ${browser.version()}`);
 await browser.close();
 server.close();

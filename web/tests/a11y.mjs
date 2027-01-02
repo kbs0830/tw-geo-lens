@@ -4,12 +4,13 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { preview } from "../serve.mjs";
+import { dist, places, summary } from "./data.mjs";
 
 const [playwrightDir, axeDir, shots] = process.argv.slice(2);
 const load = createRequire(import.meta.url);
 const { chromium } = load(resolve(playwrightDir));
 const { AxeBuilder } = load(resolve(axeDir));
-const server = await preview();
+const server = await preview(dist);
 const browser = await chromium.launch({ channel: "chrome" });
 const settled = (page) => page.waitForFunction(() => !document.querySelector("#result").hasAttribute("aria-busy"));
 // axe 要求自己開 context。
@@ -39,7 +40,7 @@ for (const path of ["/", "/en/"]) {
       await settled(page);
       const check = (state) => scan(page, `${where} ${state}`);
       await check("剛打開");
-      await page.locator("#school").fill("旗山");
+      await page.locator("#school").fill(places.search);
       await page.locator("#options li").first().waitFor();
       await check("搜尋清單打開");
       await page.keyboard.press("Escape");
@@ -81,7 +82,7 @@ for (const colorScheme of ["light", "dark"]) {
   });
   assert.deepEqual([seen.cross, seen.bar, seen.months, seen.pressed], [seen.ink, seen.ink, seen.ink, true], colorScheme);
   await scan(page, `高對比 ${colorScheme}`);
-  await page.locator("#school").fill("旗山");
+  await page.locator("#school").fill(places.search);
   await page.locator("#options li").first().waitFor();
   assert.notEqual(await page.locator("#options li").first().evaluate((e) => getComputedStyle(e).outlineStyle), "none");
   if (shots) {
@@ -132,13 +133,14 @@ console.log("通過  高對比模式");
   assert.notEqual(await page.evaluate(() => document.activeElement.tagName), "BODY", "清除後焦點不見了");
   // 選了學校以後，焦點到結果區，讀出名稱與件數。
   await page.locator("#school").focus();
-  await page.keyboard.type("獅湖國小");
+  await page.keyboard.type(places.second[0]);
   await page.keyboard.press("Enter");
-  await page.waitForFunction(() => document.querySelector("#announce").textContent.includes("獅湖"));
+  await page.waitForFunction((v) => document.querySelector("#announce").textContent.includes(v), places.second[1]);
   assert.equal(await page.evaluate(() => document.activeElement.id), "result");
   await page.context().close();
   console.log(`通過  鍵盤走過 ${stops.length} 站`);
 }
+summary();
 console.log(`通過  axe ${scans} 次，沒有違規。無法自動判定的：`);
 for (const [why, targets] of unsure) console.log(`      ${why}：${targets.size} 處，例如 ${[...targets][0]}`);
 await browser.close();

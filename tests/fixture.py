@@ -53,21 +53,31 @@ def square(x0, y0, x1, y1, hole=False) -> list[tuple[float, float]]:
     return ring[::-1] if hole else ring
 
 
-def make(root: Path) -> dict:
-    """在 root 底下寫 raw/、accidents/、sources.json，回傳來源清單。"""
+# 瀏覽器測試要一所「事故很少」的學校：在群聚點西邊 10 公里，周邊只放 FEW 件。
+SMALL_SCHOOL, FEW, FEW_AT = "合成小校", 3, (120.2027, 22.6436)
+
+
+def make(root: Path, per_year: int = PER_YEAR, small: bool = False) -> dict:
+    """在 root 底下寫 raw/、accidents/、sources.json，回傳來源清單。
+
+    預設值是管線測試用的；瀏覽器測試（tests/synthetic_site.py）調高件數並加 SMALL_SCHOOL。
+    """
     rng = random.Random(20270101)
     for year in YEARS:
         text = io.StringIO()
         w = csv.writer(text, lineterminator="\n")
         w.writerow(["發生日期", "發生時間", "發生地點", "事故類別名稱", "死亡受傷人數", "經度", "緯度",
                     "事故類型及型態大類別名稱", "當事者區分-類別-大類別名稱-車種", "當事者區分-類別-子類別名稱-車種"])  # fmt: skip
-        for i in range(PER_YEAR):
+        for i in range(per_year):
             lon, lat = rng.gauss(120.30, 0.01), rng.gauss(22.65, 0.01)
             kind = ("車與車", "人與車", "車輛本身")[i % 3]
             event = [f"{year + 1911}0101", f"{i % 24:02}0000", f"合成路{i}", "A2", f"死亡0;受傷{i % 3 + 1}", f"{lon:.6f}", f"{lat:.6f}"]
             # 一起事故兩位當事者：合併後仍算一起。
             first = [*event, kind, "機車", "普通重型"]
             w.writerows([first, [*event, kind, "人", "行人"]] if i % 10 == 0 else [first])
+        if small and year == YEARS[0]:
+            lon, lat = FEW_AT
+            w.writerows([[f"{year + 1911}0101", f"{i:02}0000", f"合成巷{i}", "A2", "死亡0;受傷1", f"{lon:.6f}", f"{lat:.6f}", "車與車", "機車", "普通重型"] for i in range(FEW)])
         w.writerow(["資料提供日期：合成"])
         path = root / "accidents" / f"y{year}" / f"a{year}.zip"
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -99,7 +109,8 @@ def make(root: Path) -> dict:
         raw / "schools.zip",
         TM2,
         ["BLOCKNAME"],
-        [({"BLOCKNAME": f"合成國小{i}"}, [square(e + i * 900, n, e + i * 900 + 100, n + 80)]) for i in range(3)],
+        [({"BLOCKNAME": f"合成國小{i}"}, [square(e + i * 900, n, e + i * 900 + 100, n + 80)]) for i in range(3)]
+        + ([({"BLOCKNAME": SMALL_SCHOOL}, [square(e - 10_000, n, e - 9_900, n + 80)])] if small else []),
     )
     # 119 分帶：一所澎湖附近的學校。
     e9, n9 = 310_000.0, 2_605_000.0
