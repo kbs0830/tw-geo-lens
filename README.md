@@ -10,7 +10,7 @@
 
 ## Status / 目前進度
 
-**Not deployed yet.** A local web page (Chinese only) works: pick a school, see crashes within 500 m, filter and export. There is no street basemap. Details and measurements: [docs/ANALYSIS.md](docs/ANALYSIS.md).
+**Not deployed yet.** A local web page (Chinese and English) works: pick a school, a station or any point, see crashes within 500 m, filter and export. There is no street basemap. Details and measurements: [docs/ANALYSIS.md](docs/ANALYSIS.md).
 **還沒有上線。** 本機網頁已可用：選學校、看 500 公尺內的事故、交叉篩選、匯出；還沒有街道底圖。做法與實測在 [docs/ANALYSIS.md](docs/ANALYSIS.md)。
 
 - Merged eight years (2018–2025) of Taiwan police crash records into 2,958,502 points; sources, licenses and checksums are in [docs/DATA_AUDIT.md](docs/DATA_AUDIT.md).
