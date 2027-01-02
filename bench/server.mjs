@@ -14,12 +14,17 @@ const TYPES = {
   ".geojson": "application/geo+json",
 };
 
-export async function serve(files, { port = 0, headers: extra = {} } = {}) {
-  const stats = { requests: 0, bytes: 0 };
+/** `preflight`：OPTIONS 要回的標頭（跨來源測試用）；不給就回 405。 */
+export async function serve(files, { port = 0, headers: extra = {}, preflight = null } = {}) {
+  const stats = { requests: 0, bytes: 0, preflights: 0 };
   let delayMs = 0;
   const zipped = new Map(); // wasm 照一般靜態主機的做法用 gzip 傳
   const server = createServer((req, res) => {
     const path = files.get(new URL(req.url, "http://localhost").pathname);
+    if (req.method === "OPTIONS") {
+      stats.preflights += 1;
+      return res.writeHead(preflight ? 204 : 405, preflight ?? {}).end();
+    }
     if (!path) return res.writeHead(404).end();
     if (path.endsWith(".wasm")) {
       if (!zipped.has(path)) zipped.set(path, gzipSync(readFileSync(path), { level: 9 }));
