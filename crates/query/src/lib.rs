@@ -1,6 +1,6 @@
 //! 只靠 footer（或精簡索引檔）與指定位元組範圍查詢 GeoParquet 點資料。呼叫端負責抓資料。
 //!
-//! 欄位順序固定（見 `SCHEMA`）：查詢只需要前 7 個葉欄位，它們在每個
+//! 欄位順序固定（見 `SCHEMA`）：查詢只需要前 9 個葉欄位，它們在每個
 //! row group 裡是連續的一段。
 
 use std::io::Read;
@@ -22,6 +22,7 @@ use parquet::schema::parser::parse_message_type;
 use parquet::schema::types::SchemaDescriptor;
 use tw_geo_core::geo::{LonLatBox, distance_m};
 
+pub mod analysis;
 pub mod index;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
@@ -34,6 +35,8 @@ pub const SCHEMA: &str = "message events {
   required int32 class;
   required int32 dead;
   required int32 injured;
+  required int32 kind;
+  required int32 parties;
   required group bbox {
     required double xmin;
     required double ymin;
@@ -43,10 +46,10 @@ pub const SCHEMA: &str = "message events {
   required binary geometry;
 }";
 
-const XMIN: usize = 5;
-const YMIN: usize = 6;
-/// 查詢要讀的葉欄位數（date…injured、bbox.xmin、bbox.ymin）。
-const NEEDED: usize = 7;
+const XMIN: usize = 7;
+const YMIN: usize = 8;
+/// 查詢要讀的葉欄位數（date…parties、bbox.xmin、bbox.ymin）。
+const NEEDED: usize = 9;
 
 /// 一段檔案內容，`base` 是它在整個檔案裡的起點。
 struct Slice {
@@ -91,11 +94,27 @@ pub struct Range {
     pub len: u64,
 }
 
+/// 一起事故。`ints` 依序是 date、time、class、dead、injured、kind、parties。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Row {
+    pub lon: f64,
+    pub lat: f64,
+    pub ints: [i32; XMIN],
+}
+
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Hits {
     pub count: u64,
     /// 命中列各欄位的總和，拿來和暴力搜尋對照。
     pub checksum: f64,
+}
+
+impl Hits {
+    pub fn add(&mut self, row: &Row) {
+        self.count += 1;
+        self.checksum += (row.lon * 1e6).round() + (row.lat * 1e6).round();
+        self.checksum += row.ints.iter().map(|v| f64::from(*v)).sum::<f64>();
+    }
 }
 
 /// 一個 row group 裡查詢用得到的東西。
@@ -176,13 +195,13 @@ impl Catalog {
             .collect()
     }
 
-    /// 解碼 `plan` 給的一段資料，把圓內的列累加進 `hits`。
+    /// 解碼 `plan` 給的一段資料，把圓內的每一列交給 `hit`。
     pub fn scan(
         &self,
         range: Range,
         data: Bytes,
         (lon, lat, radius_m): (f64, f64, f64),
-        hits: &mut Hits,
+        mut hit: impl FnMut(Row),
     ) -> Result<()> {
         let entry = &self.groups[range.row_group];
         if data.len() as u64 != range.len || entry.crc.is_some_and(|c| c != crc32(&data)) {
@@ -209,9 +228,11 @@ impl Catalog {
             .collect::<Result<Vec<_>>>()?;
         for (i, (&x, &y)) in xs.iter().zip(&ys).enumerate() {
             if distance_m(lon, lat, x, y) <= radius_m {
-                hits.count += 1;
-                hits.checksum += (x * 1e6).round() + (y * 1e6).round();
-                hits.checksum += ints.iter().map(|c| f64::from(c[i])).sum::<f64>();
+                hit(Row {
+                    lon: x,
+                    lat: y,
+                    ints: std::array::from_fn(|c| ints[c][i]),
+                });
             }
         }
         Ok(())

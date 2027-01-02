@@ -28,6 +28,7 @@ from prepare_centers import edges_of, inside, read_layer, representative, requir
 REPO = Path(__file__).resolve().parent.parent
 HALF = max(1, (os.cpu_count() or 2) // 2)
 PARQUET = "accidents-{}.parquet"
+OVERVIEW = "accidents-overview.bin"
 BOUNDARIES = "taiwan-admin.pmtiles"
 STATIONS = ("hsr", "tra", "metro")
 # 學校範圍圖的兩個分帶：來源 id → 中央經線。
@@ -157,7 +158,7 @@ def croissant(manifest: dict, outputs: list[dict]) -> dict:
     context.update({k: f"cr:{k}" for k in vocab})
     context["examples"] = {"@id": "cr:examples", "@type": "@json"}
     parquet = next(o for o in outputs if o["name"] == "accidents")
-    columns = ("date", "time", "class", "dead", "injured")
+    columns = ("date", "time", "class", "dead", "injured", "kind", "parties")
     described = manifest["columns"]
     return {
         "@context": context,
@@ -264,7 +265,7 @@ def main() -> None:
     with step("事故清理"):
         run(sys.executable, REPO / "scripts" / "clean_accidents.py", accidents, work, "--jobs", jobs)
         clean = json.loads((work / "clean_report.json").read_text(encoding="utf-8"))
-        records[parquet] = clean["total"]["kept"]
+        records[parquet] = records[OVERVIEW] = clean["total"]["kept"]
     with step("GeoParquet＋索引"):
         run(tool("write_geoparquet"), work / "events.bin", dist, args.group_size)
     with step("剪枝查詢對照全表掃描"):
@@ -294,6 +295,7 @@ def main() -> None:
             for name, file, mediatype in (
                 ("accidents", parquet, "application/vnd.apache.parquet"),
                 ("accidents-index", index, "application/octet-stream"),
+                ("accidents-overview", OVERVIEW, "application/octet-stream"),
                 ("schools", "schools.geojson", "application/geo+json"),
                 ("stations", "stations.geojson", "application/geo+json"),
                 ("taiwan-admin", BOUNDARIES, "application/vnd.pmtiles"),

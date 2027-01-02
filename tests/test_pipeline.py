@@ -20,7 +20,7 @@ import numpy as np
 import fixture
 import tiles
 
-FILES = {"accidents-64.parquet", "accidents-64.idx", "schools.geojson", "stations.geojson", "taiwan-admin.pmtiles",
+FILES = {"accidents-64.parquet", "accidents-64.idx", "accidents-overview.bin", "schools.geojson", "stations.geojson", "taiwan-admin.pmtiles",
          "provenance.json", "croissant.json", "datapackage.json"}  # fmt: skip
 
 

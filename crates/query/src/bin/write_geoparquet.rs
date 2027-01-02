@@ -1,4 +1,4 @@
-//! events.bin → Hilbert 排序的 GeoParquet 1.1（每組 16,384／4,096／1,024 各一檔）與精簡索引。
+//! events.bin → Hilbert 排序的 GeoParquet 1.1（每組 16,384／4,096／1,024 各一檔）、精簡索引與全台概觀點位檔。
 //!
 //! 用法：write_geoparquet <events.bin> <輸出目錄> [每組筆數]
 //! 不給每組筆數就寫 16,384／4,096／1,024 三種。
@@ -10,6 +10,12 @@ use std::path::Path;
 
 use flate2::write::GzEncoder;
 use tw_geo_query::{index, writer};
+
+fn gzip(raw: &[u8]) -> std::io::Result<Vec<u8>> {
+    let mut gz = GzEncoder::new(Vec::new(), flate2::Compression::best());
+    gz.write_all(raw)?;
+    gz.finish()
+}
 
 fn main() -> Result<(), Box<dyn Error>> {
     let mut args = std::env::args_os().skip(1);
@@ -39,6 +45,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         ];
     }
     writer::sort(&mut events, bbox);
+    let overview = gzip(&writer::overview(&events))?;
+    std::fs::write(Path::new(&out).join("accidents-overview.bin"), &overview)?;
+    println!("accidents-overview.bin\tgzip {} bytes", overview.len());
     // 沒寫 crs：GeoParquet 預設 OGC:CRS84。來源經緯度的基準沒有公告，這是假設。
     let geo = format!(
         concat!(
@@ -53,9 +62,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let path = Path::new(&out).join(format!("accidents-{group}.parquet"));
         writer::write(File::create(&path)?, &events, group, &geo)?;
         let raw = index::encode(&std::fs::read(&path)?)?;
-        let mut gz = GzEncoder::new(Vec::new(), flate2::Compression::best());
-        gz.write_all(&raw)?;
-        let gz = gz.finish()?;
+        let gz = gzip(&raw)?;
         std::fs::write(path.with_extension("idx"), &gz)?;
         println!(
             "accidents-{group}.idx\t原始 {} bytes\tgzip {} bytes",

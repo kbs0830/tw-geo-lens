@@ -25,7 +25,9 @@
   "time": "time of day as integer HHMMSS (leading zeros dropped)",
   "class": "accident class: 1 = A1, 2 = A2",
   "dead": "deaths, -1 if unparsable",
-  "injured": "injuries, -1 if unparsable"
+  "injured": "injuries, -1 if unparsable",
+  "kind": "crash type: 1 = person and vehicle, 2 = vehicle and vehicle, 3 = single vehicle, 4 = level crossing, 0 = blank",
+  "parties": "bit mask of party types involved: 1 pedestrian, 2 bicycle, 4 other slow vehicle, 8 motorcycle, 16 car or light truck, 32 heavy vehicle, 64 other"
  },
  "sources": [
   {

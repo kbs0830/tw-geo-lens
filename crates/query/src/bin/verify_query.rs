@@ -35,7 +35,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     let schema = meta.file_metadata().schema_descr();
     let columns: Vec<String> = schema.columns().iter().map(|c| c.path().string()).collect();
-    let want = "date time class dead injured bbox.xmin bbox.ymin bbox.xmax bbox.ymax geometry";
+    let want = "date time class dead injured kind parties bbox.xmin bbox.ymin bbox.xmax bbox.ymax geometry";
     if columns.join(" ") != want {
         return Err(format!("欄位不符：{columns:?}").into());
     }
@@ -67,12 +67,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         } else {
             (rng.range(120.0, 122.0), rng.range(21.9, 25.3))
         };
-        let (mut count, mut checksum) = (0u64, 0f64);
+        let mut want = Hits::default();
         for e in &events {
             if distance_m(lon, lat, e.lon, e.lat) <= RADIUS_M {
-                count += 1;
-                checksum += (e.lon * 1e6).round() + (e.lat * 1e6).round();
-                checksum += e.ints.iter().map(|v| f64::from(*v)).sum::<f64>();
+                want.add(e);
             }
         }
         for catalog in [&footer, &indexed] {
@@ -81,15 +79,17 @@ fn main() -> Result<(), Box<dyn Error>> {
             read += plan.len();
             for r in plan {
                 let part = file[r.start as usize..(r.start + r.len) as usize].to_vec();
-                catalog.scan(r, part.into(), (lon, lat, RADIUS_M), &mut hits)?;
+                catalog.scan(r, part.into(), (lon, lat, RADIUS_M), |r| hits.add(&r))?;
             }
-            if (hits.count, hits.checksum) != (count, checksum) {
-                return Err(
-                    format!("查詢 {i}（{lon}, {lat}）不符：{} 對 {count}", hits.count).into(),
-                );
+            if (hits.count, hits.checksum) != (want.count, want.checksum) {
+                return Err(format!(
+                    "查詢 {i}（{lon}, {lat}）不符：{} 對 {}",
+                    hits.count, want.count
+                )
+                .into());
             }
         }
-        found += count;
+        found += want.count;
     }
     println!(
         "verify_query\t查詢 {queries}\t命中合計 {found}\t不符 0\t平均讀 {:.2}／{} 組",

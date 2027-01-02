@@ -59,12 +59,15 @@ def make(root: Path) -> dict:
     for year in YEARS:
         text = io.StringIO()
         w = csv.writer(text, lineterminator="\n")
-        w.writerow(["發生日期", "發生時間", "發生地點", "事故類別名稱", "死亡受傷人數", "經度", "緯度"])
+        w.writerow(["發生日期", "發生時間", "發生地點", "事故類別名稱", "死亡受傷人數", "經度", "緯度",
+                    "事故類型及型態大類別名稱", "當事者區分-類別-大類別名稱-車種", "當事者區分-類別-子類別名稱-車種"])  # fmt: skip
         for i in range(PER_YEAR):
             lon, lat = rng.gauss(120.30, 0.01), rng.gauss(22.65, 0.01)
-            row = [f"{year + 1911}0101", f"{i % 24:02}0000", f"合成路{i}", "A2", f"死亡0;受傷{i % 3 + 1}", f"{lon:.6f}", f"{lat:.6f}"]
+            kind = ("車與車", "人與車", "車輛本身")[i % 3]
+            event = [f"{year + 1911}0101", f"{i % 24:02}0000", f"合成路{i}", "A2", f"死亡0;受傷{i % 3 + 1}", f"{lon:.6f}", f"{lat:.6f}"]
             # 一起事故兩位當事者：合併後仍算一起。
-            w.writerows([row, row] if i % 10 == 0 else [row])
+            first = [*event, kind, "機車", "普通重型"]
+            w.writerows([first, [*event, kind, "人", "行人"]] if i % 10 == 0 else [first])
         w.writerow(["資料提供日期：合成"])
         path = root / "accidents" / f"y{year}" / f"a{year}.zip"
         path.parent.mkdir(parents=True, exist_ok=True)

@@ -9,7 +9,9 @@ fn query(catalog: &Catalog, file: &[u8], at: (f64, f64, f64)) -> Option<u64> {
     let mut hits = Hits::default();
     for r in catalog.plan(at.0, at.1, at.2) {
         let bytes = file[r.start as usize..(r.start + r.len) as usize].to_vec();
-        catalog.scan(r, bytes.into(), at, &mut hits).ok()?;
+        catalog
+            .scan(r, bytes.into(), at, |row| hits.add(&row))
+            .ok()?;
     }
     Some(hits.count)
 }
@@ -28,7 +30,7 @@ fn index_matches_footer_and_brute_force() {
             lon: rng.range(120.20, 120.40),
             lat: rng.range(22.55, 22.75),
             // 前幾欄重複值多（有字典頁），最後一欄每筆不同。
-            ints: [20_270_101, i % 7, 2, 0, i],
+            ints: [20_270_101, i % 7, 2, 0, 1, i % 5, i],
         })
         .collect();
     writer::sort(&mut events, [120.20, 22.55, 120.40, 22.75]);

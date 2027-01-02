@@ -4,7 +4,7 @@
 //! 內容（little-endian，整份再用 gzip 壓）：
 //! `TGIX`、u32 版本、u64 資料檔大小、u32 組數 n，接著逐欄排列
 //! （同一欄放一起比較好壓）：4×n 個 f32 bbox（向外捨入）、n 個 u32 筆數、
-//! n 個 u64 起點、n 個 u32 CRC32、7×n 個 u32 chunk 長度、7×n 個 u32 字典頁長度。
+//! n 個 u64 起點、n 個 u32 CRC32、9×n 個 u32 chunk 長度、9×n 個 u32 字典頁長度。
 //!
 //! 怎麼驗出和資料檔不符：每個回應的檔案總長要等於這裡記的大小，抓到的每一段
 //! CRC32 要相符。大小相同、且抓到的段落剛好沒變的改版偵測不到，部署時檔名應帶內容雜湊。
@@ -14,15 +14,17 @@ use std::sync::Arc;
 use super::*;
 
 const MAGIC: &[u8; 4] = b"TGIX";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
-/// 索引重建 row group 用的結構描述：只有查詢會讀的 7 個葉欄位。
+/// 索引重建 row group 用的結構描述：只有查詢會讀的 9 個葉欄位。
 const READ_SCHEMA: &str = "message events {
   required int32 date;
   required int32 time;
   required int32 class;
   required int32 dead;
   required int32 injured;
+  required int32 kind;
+  required int32 parties;
   required group bbox {
     required double xmin;
     required double ymin;
@@ -140,8 +142,8 @@ pub fn decode(bytes: &[u8]) -> Result<(Catalog, u64)> {
     }
     let size = u64::from_le_bytes(r.take()?);
     let n = u32::from_le_bytes(r.take()?) as usize;
-    // 每組固定 88 bytes，先對長度，避免照著壞掉的組數去配置記憶體。
-    if n.checked_mul(88) != Some(r.0.len()) {
+    // 每組固定 104 bytes，先對長度，避免照著壞掉的組數去配置記憶體。
+    if n.checked_mul(104) != Some(r.0.len()) {
         return Err(bad("長度與組數不符"));
     }
     let boxes = r.u32s(4 * n)?;
