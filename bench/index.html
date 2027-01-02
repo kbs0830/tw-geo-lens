@@ -52,10 +52,16 @@ async function run(url, lon, lat, radius, count) {
   const ptr = w.plan(lon, lat, radius);
   const n = new Float64Array(w.memory.buffer, ptr, 1)[0];
   const plan = Array.from(new Float64Array(w.memory.buffer, ptr + 8, n * 2));
+  const asked = performance.now();
   const parts = await Promise.all(Array.from({ length: n }, (_, i) =>
     range(url, `bytes=${plan[2 * i]}-${plan[2 * i] + plan[2 * i + 1] - 1}`, count)));
+  const got = performance.now();
   if (size && parts.some((p) => p.total !== size)) return false;
-  return parts.every(({ body }, i) => w.scan(i, give(body), body.length, lon, lat, radius) === 1);
+  const good = parts.every(({ body }, i) => w.scan(i, give(body), body.length, lon, lat, radius) === 1);
+  // 時間花在哪裡：等資料組下載、wasm 解碼。
+  count.groupsMs = got - asked;
+  count.scanMs = performance.now() - got;
+  return good;
 }
 
 // cold：重新抓目錄；否則沿用。換檔時一定重抓。idxUrl 給了就用索引，不符才退回 footer。
@@ -67,6 +73,7 @@ window.query = async (url, lon, lat, radius, cold, idxUrl) => {
     if (!idxUrl || !(await loadIndex(url, idxUrl, count))) await loadFooter(url, count);
   }
   const catalogBytes = count.bytes;
+  const catalogMs = performance.now() - started;
   const groupsAt = () => new Float64Array(w.memory.buffer, w.plan(lon, lat, radius), 1)[0];
   let fallback = false;
   if (!(await run(url, lon, lat, radius, count))) {
@@ -77,7 +84,7 @@ window.query = async (url, lon, lat, radius, cold, idxUrl) => {
   }
   const ms = performance.now() - started;
   const result = { hits: w.hit_count(), checksum: w.hit_checksum() };
-  return { ms, bytes: count.bytes, catalogBytes, requests: count.requests, groups: groupsAt(), fallback, ...result };
+  return { ms, catalogMs, groupsMs: count.groupsMs, scanMs: count.scanMs, bytes: count.bytes, catalogBytes, requests: count.requests, groups: groupsAt(), fallback, ...result };
 };
 
 // 含 wasm 下載、編譯的第一次造訪。

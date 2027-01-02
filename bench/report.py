@@ -61,6 +61,8 @@ def main() -> None:
             stat(b / 1000), "|", f"{np.median(pct):.2f} {pct.max():.2f}", "|", f"{np.median([r['requests'] for r in results]):.0f}", "|", stat(t), "|",
             " ".join(f"{100 * x.mean():.1f}%" for x in [pct < 5, b < 500_000, t < 300]), "|",
             f"{results[0]['catalogBytes'] / 1000:.1f}", sum(r["fallback"] for r in results),
+            # 舊的量測檔沒有分段時間。
+            "| 中位 目錄 資料組 解碼 ms " + " ".join(f"{np.median([r[k] for r in results]):.1f}" for k in ("catalogMs", "groupsMs", "scanMs")) if "scanMs" in results[0] else "",
         )
     hits = np.array([brute(*c)[0] for c in centers["school"]])
     print("school hits median/P95/max", np.median(hits), np.percentile(hits, 95), hits.max())
