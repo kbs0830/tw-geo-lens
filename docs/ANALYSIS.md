@@ -132,13 +132,16 @@ WebGPU 裝置中途失效會換成 Canvas 2D。E2E 測了兩種：裝置被銷�
 - axe 無法自動判定的是單一數字的對比、被遮住一部分的文字、只有符號的縮放按鈕；看過截圖，沒有逐一量。
 - 高對比模式：地圖、長條、勾選狀態跟著系統色。是 Chrome 模擬的，沒有在 Windows 對比主題實際看。
 - 只用鍵盤走完 47 站，順序照畫面、焦點都看得到；地圖可用方向鍵與 Enter。
+- 不碰地圖也讀得到完整結果：用鍵盤搜尋後，件數、死傷、篩選、每月數字（表格）、集中位置（清單）都是文字。
+  原本缺篩選後的死傷人數（上方四個數字是全部的），已加到篩選提示列；`e2e.mjs` 用鍵盤走一遍，並和匯出檔、月表加總核對。
 - 沒有用真的螢幕報讀器試過。
 
 ## 回應標頭
 
 `web/_headers` 是唯一的一份：本機的 `web/serve.mjs` 照它送，`web/build.mjs` 把它複製到輸出資料夾，並把內容安全政策寫進頁面的 `<meta>`
 （主機不能設標頭時仍有保護，但少了 `frame-ancestors`）。沒有任何外部來源，也不允許行內程式與樣式。
-資料檔 116 MB，超過部分靜態主機的單檔上限；資料若放到別的網域，`connect-src` 與那邊的 CORS、CORP 標頭要一起改。
+Trusted Types 是強制的（`require-trusted-types-for 'script'; trusted-types 'none'`），不是只回報。
+資料檔 116 MB，超過部分靜態主機的單檔上限；資料放到別的網域時的做法與實驗結果見 [DEPLOY.md](DEPLOY.md)。
 
 ## 執行
 
@@ -147,17 +150,53 @@ cargo build --release --locked --target wasm32-unknown-unknown -p tw-geo-query -
 node web/build.mjs target/wasm32-unknown-unknown/release/tw_geo_query.wasm   # 輸出 web/dist
 node web/serve.mjs                                                          # 印出本機網址
 tsc -p web/tsconfig.json                                                    # 型別檢查，要自備 TypeScript
-node --test web/tests/unit.test.mjs
-node web/tests/e2e.mjs <playwright 套件資料夾> [截圖資料夾]                    # 要有 Chrome 與 WebGPU
+node --test "web/tests/*.test.mjs"
+node web/tests/e2e.mjs <playwright 套件資料夾> [截圖資料夾]                    # 要有 Chrome；沒有 WebGPU 見下面
 node web/tests/a11y.mjs <playwright 套件資料夾> <@axe-core/playwright 套件資料夾> [截圖資料夾]
+node web/tests/cross-origin.mjs <playwright 套件資料夾> <wasm>               # 資料放別的網域
 python3 scripts/verify_analysis.py --accidents <事故 ZIP 根目錄> [--seed 數字]
 ```
 
+瀏覽器測試預設用 `data/out/build/dist` 的真資料。沒有真資料時：
+
+```sh
+python3 tests/synthetic_site.py                                             # 合成資料，輸出在 data/out/synthetic
+GEO_DATA=data/out/synthetic/build/dist node web/tests/e2e.mjs <playwright 套件資料夾>
+```
+
+合成資料下，兩個只對真資料有意義的斷言（匯出檔的警政署年度、車站圖資顯名）會印出略過，結尾再列一次。
+沒有 WebGPU 的機器要自己設 `GEO_ALLOW_NO_WEBGPU=1`，顯示卡失效的兩項才會列為略過；沒設就算失敗。
+
 網頁沒有第三方套件；`web/build.mjs` 只用 Node 內建的功能去掉 TypeScript 型別（Node 仍標為實驗性）。比對程式會先確認八年的事故檔都在，缺任何一年就停。
+
+## CI
+
+| Job | 內容 |
+|---|---|
+| `test` | fmt、clippy、Rust 測試、wasm 編譯、Node 單元測試、Python 合成資料端對端 |
+| `supply-chain` | `cargo deny check`；`cargo cyclonedx` 產生查詢核心的 CycloneDX 1.5 SBOM（artifact `sbom`） |
+| `browser` | 合成資料上跑 `e2e.mjs`、`a11y.mjs`、`cross-origin.mjs`，用 runner 內建的 Chrome |
+
+- Playwright 與 axe 版本鎖在 `web/e2e/package-lock.json`。Chrome 沒鎖版本，跟著 runner。
+- 新的兩個 job **還沒在 GitHub 上跑過**。2027-01-02 在 Windows 本機照步驟跑過；沒跑的是安裝步驟（Node 套件、apt、pip、cargo install）和 `cargo cyclonedx`（這台沒裝）。
+- CI 沒跑型別檢查（倉庫還沒有鎖定版本的 TypeScript）。
+
+## WebMCP：目前不做
+
+2027-01-02 查與試的結果：
+
+- 規格是 W3C 社群小組[草稿](https://webmachinelearning.github.io/webmcp/)（2026-12-29），不在標準軌道上。草稿的入口是 `window.toolManager`。
+- Chrome 的[文件](https://developer.chrome.com/docs/ai/webmcp/imperative-api)與本機 Chrome 159 是 `document.modelContext`（要開旗標才出現；`window.toolManager` 不存在）。
+- [Chrome Platform Status](https://chromestatus.com/feature/5117755740913664)：原生試用 149 版起、延長到 166，預計 162 版推出；Mozilla 正面，WebKit [反對](https://github.com/WebKit/standards-positions/issues/670)。
+
+本機開旗標是試得到的，但不算穩定：入口名稱在草稿和瀏覽器裡不一樣，現在寫的很可能要重寫；一般使用者要到正式推出才用得到。
+等名稱定案後再做唯讀工具（學校名＋半徑 → 事故摘要，沿用 `core.ts`），摘要要帶「件數多不等於比較危險」。
 
 ## 還沒做
 
 - 街道底圖（等 `maplibre-gl`、`pmtiles`）、公車站、自畫範圍。
 - 手機實機、Safari、Firefox、螢幕報讀器、Windows 對比主題實看。
-- CI 沒跑型別檢查（倉庫還沒有鎖定版本的 TypeScript）與瀏覽器測試；`security.txt` 還沒加。
-- 界線在高縮放層級可見細縫，是圖磚各環各自簡化造成的（見 README）。
+- 實際部署；`security.txt`（要先在倉庫開啟私下回報）。
+- 界線在高縮放層級可見細縫，是圖磚各環各自簡化造成的。
+- `croissant.json`、`datapackage.json`、PMTiles 只用本倉庫的測試檢查過，沒跑 `mlcroissant`、`frictionless`、`pmtiles verify`，也沒用 MapLibre 畫過。
+- 同樣的輸入與同一版 Python／zlib 會產生位元組相同的檔案；跨 zlib 版本沒有比過。事故 ZIP 的下載日期沒有記錄（`retrieved` 是 `null`）。
