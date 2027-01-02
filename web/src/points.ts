@@ -85,9 +85,8 @@ async function webgpu(data: PointData, lost: () => void): Promise<PointRenderer 
     primitive: { topology: "triangle-strip" },
   });
   const group = device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: uniforms } }] });
-  void device.lost.then((info) => {
-    if (info.reason !== "destroyed") lost();
-  });
+  let closing = false; // 自己收掉的不算失效
+  void device.lost.then(() => closing || lost());
 
   return {
     kind: "webgpu",
@@ -119,7 +118,10 @@ async function webgpu(data: PointData, lost: () => void): Promise<PointRenderer 
       pass.end();
       device.queue.submit([encoder.finish()]);
     },
-    destroy: () => device.destroy(),
+    destroy(): void {
+      closing = true;
+      device.destroy();
+    },
   };
 }
 
