@@ -228,12 +228,27 @@ class Pipeline(unittest.TestCase):
 
     @unittest.skipUnless(WASM.is_file() and shutil.which("node"), "要先編 wasm，且要有 Node 24 以上")
     def test_browser_analysis_matches_brute_force(self):
-        cmd = [sys.executable, str(fixture.REPO / "scripts" / "verify_analysis.py"), "--accidents", str(self.root / "accidents"),
-               "--dist", str(self.dist), "--wasm", str(WASM), "--schools", "4", "--jobs", "2"]  # fmt: skip
-        result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("不符 0", result.stdout)
-        self.assertRegex(result.stdout, r"圓內事故合計 [1-9]")
+        for seed in ("1", "2"):
+            result = self.verify(self.root / "accidents", "--schools", "4", "--jobs", "2", "--seed", seed)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("不符 0", result.stdout)
+            self.assertRegex(result.stdout, rf"種子 {seed}、.*圓內事故合計 [1-9]")
+
+    def verify(self, accidents, *extra):
+        cmd = [sys.executable, str(fixture.REPO / "scripts" / "verify_analysis.py"), "--accidents", str(accidents), "--dist", str(self.dist), "--wasm", str(WASM), *extra]
+        return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+
+    def test_comparison_refuses_incomplete_accidents(self):
+        with tempfile.TemporaryDirectory() as empty:
+            result = self.verify(empty)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("107、108、109、110、111、112、113、114 年", result.stderr)
+            self.assertNotIn("不符", result.stdout)
+            shutil.copytree(self.root / "accidents", Path(empty) / "part")
+            shutil.rmtree(Path(empty) / "part" / "y110")
+            result = self.verify(Path(empty) / "part")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("缺 110 年", result.stderr)
 
     def test_changed_source_is_rejected(self):
         path = self.root / "raw" / "hsr.zip"

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """瀏覽器端分析結果對照暴力法，任何一個數字不同就失敗。
 
-用法：python3 scripts/verify_analysis.py --accidents <事故 ZIP 根目錄> --dist data/out/build/dist --wasm <query.wasm> [--schools 300]
+用法：python3 scripts/verify_analysis.py --accidents <事故 ZIP 根目錄> --dist data/out/build/dist --wasm <query.wasm> [--schools 300] [--seed 20270102]
 
 暴力法另外寫，不用管線的中間檔，也不用 Rust 的任何程式：直接讀警政署 ZIP 的每一列、自己合併成事故、
 距離用 Vincenty 反算（GRS80），逐筆篩選與加總。要對的有件數、死傷、每月、各篩選面向、熱點格與每一筆明細。
@@ -23,6 +23,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 A, F = 6378137.0, 1 / 298.257222101
+YEARS = range(107, 115)  # 民國年
 RADIUS, CELL, GRID = 500.0, 50.0, 0.01
 KIND = {"人與汽(機)車": 1, "人與車": 1, "車與車": 2, "汽(機)車本身": 3, "車輛本身": 3, "平交道事故": 4}
 COMMUTE = sum(1 << s for s in (14, 15, 32, 33, 34))  # 07:00–08:00、16:00–17:30
@@ -133,16 +134,27 @@ def expect(center: list, events: list, f: dict) -> dict:
     return out
 
 
+def archives(root: Path) -> list[Path]:
+    """每一年的 ZIP。少任何一年就停：拿不完整的來源去比，只會印出一堆誤導人的「不符」。"""
+    found = {year: sorted((root / f"y{year}").glob("a*.zip")) for year in YEARS}
+    missing = [str(year) for year, paths in found.items() if not paths]
+    if missing:
+        raise SystemExit(f"{root} 缺 {'、'.join(missing)} 年的 ZIP（要有 y{YEARS[0]}…y{YEARS[-1]} 資料夾，裡面是 a*.zip）")
+    return [path for paths in found.values() for path in paths]
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--accidents", type=Path, required=True)
     ap.add_argument("--dist", type=Path, default=REPO / "data" / "out" / "build" / "dist")
     ap.add_argument("--wasm", type=Path, default=REPO / "target" / "wasm32-unknown-unknown" / "release" / "tw_geo_query.wasm")
     ap.add_argument("--schools", type=int, default=300)
+    ap.add_argument("--seed", type=int, default=20270102, help="抽學校與隨機篩選的亂數種子")
     ap.add_argument("--jobs", type=int, default=4)
     args = ap.parse_args()
+    zips = archives(args.accidents)
 
-    rng = random.Random(20270102)
+    rng = random.Random(args.seed)
     schools = json.loads((args.dist / "schools.geojson").read_text(encoding="utf-8"))["features"]
     picked = rng.sample(schools, min(args.schools, len(schools)))
     pick = lambda n: sum(1 << k for k in rng.sample(range(n), rng.randint(1, n // 2)))
@@ -168,7 +180,7 @@ def main() -> None:
     centers = [c["center"] for c in cases]
     events = defaultdict(list)
     with concurrent.futures.ProcessPoolExecutor(args.jobs) as ex:
-        tasks = [(str(p), centers) for p in sorted(args.accidents.glob("y*/a*.zip"))]
+        tasks = [(str(p), centers) for p in zips]
         for found in ex.map(near, tasks):
             for k, rows in found.items():
                 events[k] += rows
@@ -190,7 +202,7 @@ def main() -> None:
     edge = min((RADIUS - d for rows in events.values() for d, _ in rows), default=math.nan)
     counts = sorted(len(events[k]) for k in range(len(cases)))
     size = sorted(r["traffic"]["bytes"] for r in results[1:])
-    print(f"學校 {len(cases)} 所、查詢 {compared} 次、圓內事故合計 {total}（每所中位 {counts[len(counts) // 2]}、最多 {counts[-1]}）")
+    print(f"種子 {args.seed}、學校 {len(cases)} 所、查詢 {compared} 次、圓內事故合計 {total}（每所中位 {counts[len(counts) // 2]}、最多 {counts[-1]}）")
     print(f"離 500 m 邊界最近的一筆在內側 {edge * 1000:.3f} mm")
     print(f"每次查詢下載（索引已載入）中位 {size[len(size) // 2] / 1000:.1f} KB、最大 {size[-1] / 1000:.1f} KB")
     print(f"不符 {wrong}")
