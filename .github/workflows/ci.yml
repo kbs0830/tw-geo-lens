@@ -18,7 +18,12 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
       - run: cargo build --release --locked --target wasm32-unknown-unknown -p tw-geo-query --lib
-      - run: python3 -m py_compile scripts/clean_accidents.py scripts/prepare_centers.py scripts/tiles.py scripts/build.py bench/report.py
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: node --test web/tests/unit.test.mjs
+      - run: node web/build.mjs target/wasm32-unknown-unknown/release/tw_geo_query.wasm
+      - run: python3 -m py_compile scripts/verify_analysis.py scripts/clean_accidents.py scripts/prepare_centers.py scripts/tiles.py scripts/build.py bench/report.py
       - run: python3 -m venv .venv && .venv/bin/pip install --disable-pip-version-check numpy==2.5.5
-      # 合成來源端對端：跑兩次比雜湊、查 schema、剪枝查詢對照全表掃描
+      # 合成來源端對端：跑兩次比雜湊、查 schema、剪枝查詢對照全表掃描、瀏覽器端分析對照暴力法
       - run: .venv/bin/python -m unittest discover -s tests -v

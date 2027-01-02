@@ -6,6 +6,7 @@ python3 -m unittest discover -s tests -v
 import gzip
 import hashlib
 import json
+import shutil
 import struct
 import subprocess
 import sys
@@ -20,6 +21,7 @@ import numpy as np
 import fixture
 import tiles
 
+WASM = fixture.REPO / "target" / "wasm32-unknown-unknown" / "release" / "tw_geo_query.wasm"
 FILES = {"accidents-64.parquet", "accidents-64.idx", "accidents-overview.bin", "schools.geojson", "stations.geojson", "taiwan-admin.pmtiles",
          "provenance.json", "croissant.json", "datapackage.json"}  # fmt: skip
 
@@ -223,6 +225,15 @@ class Pipeline(unittest.TestCase):
         self.assertNotIn("補充".encode(), b"".join(found.values()))
         p = self.load("provenance.json")
         self.assertEqual({k: v["features"] for k, v in p["boundary_layers"].items()}, {"counties": 2, "towns": 2, "villages": 2})
+
+    @unittest.skipUnless(WASM.is_file() and shutil.which("node"), "要先編 wasm，且要有 Node 24 以上")
+    def test_browser_analysis_matches_brute_force(self):
+        cmd = [sys.executable, str(fixture.REPO / "scripts" / "verify_analysis.py"), "--accidents", str(self.root / "accidents"),
+               "--dist", str(self.dist), "--wasm", str(WASM), "--schools", "4", "--jobs", "2"]  # fmt: skip
+        result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("不符 0", result.stdout)
+        self.assertRegex(result.stdout, r"圓內事故合計 [1-9]")
 
     def test_changed_source_is_rejected(self):
         path = self.root / "raw" / "hsr.zip"
